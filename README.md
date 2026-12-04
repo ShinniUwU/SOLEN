@@ -17,13 +17,23 @@ Every script follows the same contract (dry-run by default, `--yes` to apply, `-
 
 ## 🚀 **Quick Start**
 
-Install via one command (per‑user, with MOTD, safe by default):
+Install with one command:
+
+```bash
+bash <(curl -sL https://solen.shinni.dev/run.sh)
+```
+
+With no flags it starts a **guided setup**: a few yes/no questions (just you or the whole machine, login summary, Nerd Font icons, Starship prompt, timers, firewall), then the full plan, and nothing changes until you confirm it.
+The firewall step shows the exact rules it will load before asking.
+Run it again any time with `serverutils setup --guided`.
+
+Unattended (scripts, CI, cloud-init), pass flags instead and no questions are asked:
 
 ```bash
 bash <(curl -sL https://solen.shinni.dev/run.sh) --user --with-motd --yes
 ```
 
-What this does
+What the flag install does
 - Downloads a verified release, installs a persistent copy under `~/.local/share/solen/latest`, and puts `serverutils` on your PATH (`~/.local/bin`).
 - Adds a guarded MOTD snippet for your shell (bash/zsh/fish). You’ll see a colored system summary on new shells.
 - Launches a TUI once (skip with `--no-tui`).
@@ -148,7 +158,10 @@ serverutils run security/firewall-apply -- --service web --persist --yes        
 ```
 
 - `ssh-harden` writes one managed block at the top of `sshd_config` so it wins over drop-ins and `Match` blocks. It only changes `Port` when you pass `--port`, and it refuses to apply (exit 11) if the effective config would not match.
-- `firewall-apply` (nftables mode) keeps its rules in a dedicated `inet solen` table, so Docker, Tailscale and other rulesets are left alone. `--persist` installs `/etc/solen/solen.nft` and enables `nftables.service`.
+- `firewall-apply` picks the backend automatically: **firewalld** when it is running (RHEL, Rocky, Alma, Fedora), then ufw, nftables, iptables. Force one with `--mode`.
+  - firewalld: ports go to the default zone as permanent rules and `--trust-iface` moves the interface to the `trusted` zone. If firewalld is stopped it is configured offline first and then started, so SSH is already open when it starts filtering.
+  - nftables: rules live in a dedicated `inet solen` table, so Docker, Tailscale and other rulesets are left alone. `--persist` installs `/etc/solen/solen.nft` and enables `nftables.service`.
+  - A failed step rolls the firewall back to how it was.
 - Always keep a second SSH session open while changing SSH or firewall settings.
 
 ### 🛟 Recovery
@@ -156,7 +169,7 @@ serverutils run security/firewall-apply -- --service web --persist --yes        
 ```bash
 serverutils run recover -- ssh                # dry-run: show the plan
 serverutils run recover -- ssh --yes          # roll back the last ssh-harden change
-serverutils run recover -- firewall --yes     # drop SOLEN's firewall rules and reopen inbound traffic
+serverutils run recover -- firewall --yes     # drop SOLEN's firewall rules and reopen inbound traffic (stops firewalld until reboot)
 serverutils run recover -- motd --yes         # remove the SOLEN MOTD hooks
 ```
 
@@ -259,6 +272,7 @@ serverutils list --long
 | security/ssh-harden                  | audit, apply    | no*  | security, ssh       | ✅        | ✅               |
 | security/firewall-status             | info, check     | no   | security, firewall  | ✅        | read-only       |
 | security/firewall-apply              | apply, ensure   | no*  | security, firewall  | ✅        | ✅               |
+| install/guided                       | install         | no*  | install, setup      | —        | asks first      |
 | services/ensure                      | status, ensure  | no   | services, systemd   | ✅        | ✅               |
 | log-management/clear-logs            | fix             | yes  | logs, cleanup       | ✅        | ✅               |
 | system-maintenance/update-and-report | update, upgrade | no*  | apt, update         | ✅        | ✅               |
@@ -294,6 +308,18 @@ Or let the runner print a tailored snippet:
 ```bash
 serverutils setup-motd
 ```
+
+**Look**
+
+The summary starts with your hostname in big block letters (built in, no figlet needed). Settings live in `~/.config/solen/motd.conf` (or `/etc/solen/motd.conf` for everyone):
+
+```ini
+icons=nerd          # Nerd Font icons next to each line (default: none)
+hostname_banner=0   # hide the big hostname (default: 1)
+```
+
+The same can be set per shell with `SOLEN_ICONS=nerd` and `SOLEN_MOTD_HOSTNAME=0`.
+Icons need a Nerd Font in your terminal; without one they show up as empty boxes, which is why they are off by default.
 
 Tips
 - Hooks run the runner with `SOLEN_RUN_QUIET=1` to hide extra chatter.
@@ -332,19 +358,14 @@ Tips
 
 ## ♻️ Uninstall
 
-Per‑user uninstall (runner symlinks and hooks):
-
 ```bash
-serverutils install --uninstall --user --yes
+serverutils uninstall              # show what would be removed
+serverutils uninstall --yes        # remove the runner and the login summary hooks
+serverutils uninstall --all --yes  # also timers, config, state and the installed copy
 ```
 
-Remove everything installed by SOLEN (user scope):
-
-```bash
-serverutils install --uninstall-everything --user --yes
-```
-
-System‑wide variants use `--global` and may require `sudo`.
+Add `--global` for a system-wide install.
+`--all` never deletes `~/.serverutils`, because it holds the Kopia repository password you need to restore backups.
 
 ---
 
