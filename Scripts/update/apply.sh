@@ -83,7 +83,7 @@ tmp_manifest="$(mktemp)"
 work=""
 cleanup() {
   rm -f "$tmp_manifest"
-  [[ -n "$work" ]] && rm -rf "$work"
+  if [[ -n "$work" ]]; then rm -rf "$work"; fi
 }
 trap cleanup EXIT INT TERM
 
@@ -141,6 +141,11 @@ fi
 
 stage="$work/stage"
 mkdir -p "$stage"
+# Basic tarball safety: no absolute paths or parent traversals
+if tar -tzf "$tarball" | grep -Eq '^/|(^|/)[.]{2}(/|$)'; then
+  echo "Tarball contains unsafe paths" >&2
+  exit 5
+fi
 tar -xzf "$tarball" -C "$stage"
 
 # If tarball contains a top-level folder, descend one level
@@ -154,15 +159,29 @@ fi
   exit 5
 }
 
-# Atomically swap persistent root; keep previous for rollback
-ts="$(date -u +%s)"
+# Copy into a sibling dir first, then swap with two renames, so a failed or
+# interrupted copy never leaves "latest" half-written. Keep previous for rollback.
 backup="$persist_base/latest-prev"
-rm -rf "$backup" || true
+incoming="$persist_base/latest-new"
+rm -rf "$incoming"
+mkdir -p "$incoming"
+cp -a "$newroot/." "$incoming/"
+[[ -x "$incoming/serverutils" && -d "$incoming/Scripts" ]] || {
+  rm -rf "$incoming"
+  echo "Copied tree is incomplete; not swapping" >&2
+  exit 5
+}
+rm -rf "$backup"
 if [[ -d "$latest_dir" ]]; then
   mv "$latest_dir" "$backup"
 fi
-mkdir -p "$latest_dir"
-cp -a "$newroot/." "$latest_dir/"
+mv "$incoming" "$latest_dir"
+
+# Refresh the cached update info so `serverutils status` / MOTD reflect the
+# new install right away (otherwise they show the last weekly check)
+if [[ -x "$latest_dir/Scripts/update/check.sh" ]]; then
+  SOLEN_BASE_URL="$BASE_URL" "$latest_dir/Scripts/update/check.sh" --channel "$CHANNEL" --quiet > /dev/null 2>&1 || true
+fi
 
 echo "Applied $version to $latest_dir (backup at $backup)"
 exit 0

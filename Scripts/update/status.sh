@@ -61,11 +61,11 @@ case "${breaking:-false}" in true | false) ;; *) breaking=false ;; esac
 if [[ $JSON -eq 1 ]]; then
   summary="solen up-to-date"
   if [[ $update_available -eq 1 ]]; then summary="update available — ${installed_ver:-unknown} → ${latest_ver}"; fi
-  jq -n --arg inst "$installed_ver" --arg latest "$latest_ver" --arg ch "$channel" --arg ts "$checked_at" --arg host "$host" --arg sum "$summary" --argjson brk "${breaking:-false}" \
+  jq -cn --arg inst "$installed_ver" --arg latest "$latest_ver" --arg ch "$channel" --arg ts "$checked_at" --arg host "$host" --arg sum "$summary" --argjson brk "${breaking:-false}" \
     --argjson upd $update_available '{installed_version:$inst, latest_version:$latest, channel:$ch, breaking:$brk, ts:$ts, host:$host, status:"ok", summary:$sum, update_available:$upd}'
 else
   if [[ $update_available -eq 1 ]]; then
-    echo "· solen: update available — ${installed_ver:-unknown} → ${latest_ver} (run: serverutils update --apply)"
+    echo "· solen: update available — ${installed_ver:-unknown} → ${latest_ver}${checked_at:+ (checked ${checked_at})} (run: serverutils update --apply --yes)"
   else
     echo "solen up-to-date (${installed_ver:-unknown})"
   fi

@@ -60,7 +60,9 @@ checked_at="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
 host="$(hostname 2> /dev/null || uname -n)"
 if ! curl -fsSL --max-time 4 "$MAN_URL" -o "$tmp"; then
   [[ $QUIET -eq 1 ]] || echo "No update info (network)" >&2
-  jq -n --arg inst "" --arg latest "" --arg ch "$CHANNEL" --arg ts "$checked_at" --arg host "$host" --arg sum "no update info (network)" \
+  # Keep the last known version: a transient network failure shouldn't erase it
+  prev_latest="$(jq -r '.latest_version // empty' "$CACHEFILE" 2> /dev/null || true)"
+  jq -cn --arg inst "" --arg latest "$prev_latest" --arg ch "$CHANNEL" --arg ts "$checked_at" --arg host "$host" --arg sum "no update info (network)" \
     '{installed_version:$inst, latest_version:$latest, channel:$ch, breaking:false, ts:$ts, host:$host, status:"warn", summary:$sum}' \
     > "$CACHEFILE.tmp" || true
   mv "$CACHEFILE.tmp" "$CACHEFILE" 2> /dev/null || true
@@ -72,7 +74,7 @@ fi
 # Validate minimal shape
 if ! jq -e '.version and .url and .sha256' "$tmp" > /dev/null 2>&1; then
   [[ $QUIET -eq 1 ]] || echo "Invalid manifest" >&2
-  jq -n --arg inst "" --arg latest "" --arg ch "$CHANNEL" --arg ts "$checked_at" --arg host "$host" --arg sum "invalid manifest" \
+  jq -cn --arg inst "" --arg latest "" --arg ch "$CHANNEL" --arg ts "$checked_at" --arg host "$host" --arg sum "invalid manifest" \
     '{installed_version:$inst, latest_version:$latest, channel:$ch, breaking:false, ts:$ts, host:$host, status:"warn", summary:$sum}' \
     > "$CACHEFILE.tmp" || true
   mv "$CACHEFILE.tmp" "$CACHEFILE" 2> /dev/null || true
@@ -86,7 +88,7 @@ brk=$(jq -r '.breaking // false' "$tmp")
 # Guard against a malformed remote manifest (breaking not a real JSON
 # boolean), which would otherwise make --argjson fail and crash the script.
 case "$brk" in true | false) ;; *) brk=false ;; esac
-jq -n --arg inst "" --arg latest "$ver" --arg ch "$CHANNEL" --arg ts "$checked_at" --argjson breaking "$brk" --arg host "$host" \
+jq -cn --arg inst "" --arg latest "$ver" --arg ch "$CHANNEL" --arg ts "$checked_at" --argjson breaking "$brk" --arg host "$host" \
   --arg sum "cached latest ($CHANNEL): $ver" \
   '{installed_version:$inst, latest_version:$latest, channel:$ch, breaking:$breaking, ts:$ts, host:$host, status:"ok", summary:$sum}' \
   > "$CACHEFILE.tmp" && mv "$CACHEFILE.tmp" "$CACHEFILE"
