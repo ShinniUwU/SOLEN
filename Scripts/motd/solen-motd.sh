@@ -428,7 +428,7 @@ print_json() {
         label="${ln%%;*}"
         target="${ln#*;}"
         status="down"
-        if printf '%s' "$target" | grep -q '\.'; then
+        if grep -q '\.' <<< "$target"; then
           systemctl is-active --quiet "$target" 2> /dev/null && status="up"
         else
           pgrep -f "$target" > /dev/null 2>&1 && status="up"
@@ -509,13 +509,13 @@ main() {
       w "${C_TITLE}""Services""${C_RESET}"
       while IFS= read -r line; do
         [ -z "$line" ] && continue
-        printf '%s' "$line" | grep -q '^#' && continue
+        grep -q '^#' <<< "$line" && continue
         label="${line%%;*}"
         target="${line#*;}"
         status="down"
         sym="✗"
         col="$C_ERR"
-        if printf '%s' "$target" | grep -q '\.'; then
+        if grep -q '\.' <<< "$target"; then
           systemctl is-active --quiet "$target" 2> /dev/null && {
             status="up"
             sym="✓"

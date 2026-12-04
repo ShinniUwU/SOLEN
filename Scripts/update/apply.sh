@@ -142,7 +142,7 @@ fi
 stage="$work/stage"
 mkdir -p "$stage"
 # Basic tarball safety: no absolute paths or parent traversals
-if tar -tzf "$tarball" | grep -Eq '^/|(^|/)[.]{2}(/|$)'; then
+if grep -Eq '^/|(^|/)[.]{2}(/|$)' < <(tar -tzf "$tarball"); then
   echo "Tarball contains unsafe paths" >&2
   exit 5
 fi

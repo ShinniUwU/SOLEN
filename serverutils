@@ -606,7 +606,7 @@ cmd_search() {
     # include SOLEN-META fields in search (summary, tags, verbs)
     local meta
     meta=$(read_meta "$f" | tr '\n' ' ')
-    if echo "$key" | grep -qi -- "$query" || echo "$name" | grep -qi -- "$query" || echo "$meta" | grep -qi -- "$query"; then
+    if grep -qi -- "$query" <<< "$key" || grep -qi -- "$query" <<< "$name" || grep -qi -- "$query" <<< "$meta"; then
       results+=("$f")
     fi
   done < <(find_all_scripts)
@@ -715,7 +715,7 @@ cmd_install_runner() {
   if [[ "$scope" == "user" ]]; then
     local path_entry
     path_entry="${HOME}/.local/bin"
-    if ! echo ":$PATH:" | grep -q ":${path_entry}:"; then
+    if [[ ":$PATH:" != *":${path_entry}:"* ]]; then
       echowarn "${path_entry} not in PATH. Add: export PATH=\"$path_entry:\$PATH\""
     fi
   fi
@@ -777,7 +777,7 @@ cmd_install_scripts() {
   echook "Installed $count script symlinks into $bindir (prefix='${prefix}')"
   audit_log "INSTALL_SCRIPTS scope=${scope} dir=${bindir} prefix=${prefix} user=${USER:-unknown} count=${count}"
   if [[ "$scope" == "user" ]]; then
-    if ! echo ":$PATH:" | grep -q ":${bindir}:"; then
+    if [[ ":$PATH:" != *":${bindir}:"* ]]; then
       echowarn "${bindir} not in PATH. Add: export PATH=\"$bindir:\$PATH\""
     fi
   fi
@@ -1139,7 +1139,7 @@ main() {
       while IFS= read -r f; do
         local key
         key="$(script_key_for "$f")"
-        if [[ -n "$subset_re" ]] && ! echo "$key" | grep -Eq "$subset_re"; then continue; fi
+        if [[ -n "$subset_re" ]] && ! grep -Eq "$subset_re" <<< "$key"; then continue; fi
         # env for validation (array, not eval: paths may contain spaces)
         local env_vars=(SOLEN_JSON=1 SOLEN_NOOP=1)
         if [[ $no_policy -eq 1 ]]; then env_vars+=(SOLEN_POLICY=/dev/null); fi
@@ -1180,9 +1180,9 @@ main() {
             [[ -z "$line" ]] && continue
             nonempty=$((nonempty + 1))
             # only consider JSON-looking lines
-            if ! echo "$line" | grep -q '^{'; then continue; fi
+            if ! grep -q '^{' <<< "$line"; then continue; fi
             for k in '"status"' '"summary"' '"ts"' '"host"'; do
-              if ! echo "$line" | grep -q "$k"; then missing_keys=1; fi
+              if ! grep -q "$k" <<< "$line"; then missing_keys=1; fi
             done
           done <<< "$out"
           if [[ $nonempty -eq 0 ]]; then
@@ -1196,8 +1196,8 @@ main() {
           # verbs expectation for actions (only when rc==0)
           local verbs
           verbs=$(read_meta "$f" | sed -n 's/^verbs=//p' | tr ',' ' ')
-          if echo "$verbs" | grep -Eq '\b(fix|ensure|update|upgrade|backup|restore)\b'; then
-            if ! echo "$out" | grep -q '"actions"'; then
+          if grep -Eq '\b(fix|ensure|update|upgrade|backup|restore)\b' <<< "$verbs"; then
+            if ! grep -q '"actions"' <<< "$out"; then
               if [[ $strict -eq 1 ]]; then
                 status="warn"
                 reason="no actions"

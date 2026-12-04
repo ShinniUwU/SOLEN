@@ -427,8 +427,8 @@ elif [[ "$cmd" == "prune" ]]; then
     if [[ $use_kopia -eq 1 ]]; then
       # Connect (first planned line), then full maintenance, which deletes
       # snapshots/content already expired by the per-source retention policy.
-      connect_line="$(printf '%s\n' "$actions_list" | grep -m1 'kopia repository connect' || true)"
-      maint_line="$(printf '%s\n' "$actions_list" | grep -m1 'kopia maintenance run' || true)"
+      connect_line="$(grep -m1 'kopia repository connect' <<< "$actions_list" || true)"
+      maint_line="$(grep -m1 'kopia maintenance run' <<< "$actions_list" || true)"
       [[ -n "$maint_line" ]] && maint_line+=" --full"
       rc=0
       set +e

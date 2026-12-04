@@ -70,13 +70,13 @@ fw="none"
 fw_enabled=0
 if command -v ufw > /dev/null 2>&1; then
   fw="ufw"
-  if ufw status 2> /dev/null | grep -qi '^status: active'; then fw_enabled=1; fi
+  if grep -qi '^status: active' < <(ufw status 2> /dev/null); then fw_enabled=1; fi
 elif command -v nft > /dev/null 2>&1; then
   fw="nftables"
-  if nft list ruleset 2> /dev/null | grep -q 'table'; then fw_enabled=1; fi
+  if grep -q 'table' < <(nft list ruleset 2> /dev/null); then fw_enabled=1; fi
 elif command -v iptables > /dev/null 2>&1; then
   fw="iptables"
-  if iptables -S 2> /dev/null | grep -q '^-P'; then fw_enabled=1; fi
+  if grep -q '^-P' < <(iptables -S 2> /dev/null); then fw_enabled=1; fi
 fi
 
 # fail2ban
@@ -88,7 +88,7 @@ if command -v systemctl > /dev/null 2>&1 && systemctl is-active --quiet fail2ban
 # timesync
 timesync="unknown"
 if command -v timedatectl > /dev/null 2>&1; then
-  if timedatectl status 2> /dev/null | grep -qi 'system clock synchronized: yes'; then timesync="synchronized"; else timesync="unsynced"; fi
+  if grep -qi 'system clock synchronized: yes' < <(timedatectl status 2> /dev/null); then timesync="synchronized"; else timesync="unsynced"; fi
 fi
 
 # ASLR

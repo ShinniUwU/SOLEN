@@ -44,13 +44,13 @@ fw_kind="none"
 fw_enabled=false
 if command -v ufw > /dev/null 2>&1; then
   fw_kind=ufw
-  ufw status 2> /dev/null | grep -qi '^status: active' && fw_enabled=true
+  grep -qi '^status: active' < <(ufw status 2> /dev/null) && fw_enabled=true
 elif command -v nft > /dev/null 2>&1; then
   fw_kind=nftables
-  nft list ruleset 2> /dev/null | grep -q 'table' && fw_enabled=true
+  grep -q 'table' < <(nft list ruleset 2> /dev/null) && fw_enabled=true
 elif command -v iptables > /dev/null 2>&1; then
   fw_kind=iptables
-  iptables -S 2> /dev/null | grep -q '^-P' && fw_enabled=true
+  grep -q '^-P' < <(iptables -S 2> /dev/null) && fw_enabled=true
 fi
 
 # ssh posture

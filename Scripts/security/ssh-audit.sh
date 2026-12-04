@@ -37,15 +37,15 @@ weak=0
 summary_parts=()
 [[ "$permit_root" != "no" ]] && weak=$((weak + 1)) && summary_parts+=("PermitRootLogin=$permit_root")
 [[ "$password_auth" != "no" ]] && weak=$((weak + 1)) && summary_parts+=("PasswordAuthentication=$password_auth")
-if printf '%s' "$ciphers" | grep -qiE '(arcfour|rc4|des)'; then
+if grep -qiE '(arcfour|rc4|des)' <<< "$ciphers"; then
   weak=$((weak + 1))
   summary_parts+=("weak-cipher")
 fi
-if printf '%s' "$macs" | grep -qiE '(hmac-md5|umac-96)'; then
+if grep -qiE '(hmac-md5|umac-96)' <<< "$macs"; then
   weak=$((weak + 1))
   summary_parts+=("weak-mac")
 fi
-if printf '%s' "$kex" | grep -qiE 'diffie-hellman-group1-sha1'; then
+if grep -qiE 'diffie-hellman-group1-sha1' <<< "$kex"; then
   weak=$((weak + 1))
   summary_parts+=("weak-kex")
 fi

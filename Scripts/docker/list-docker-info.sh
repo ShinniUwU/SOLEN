@@ -103,11 +103,11 @@ if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
       state="exited"
       exited=$((exited + 1))
     fi
-    if echo "$status" | grep -qi '(unhealthy)'; then
+    if grep -qi '(unhealthy)' <<< "$status"; then
       health="unhealthy"
       unhealthy=$((unhealthy + 1))
     fi
-    if echo "$status" | grep -qi '(healthy)'; then health="healthy"; fi
+    if grep -qi '(healthy)' <<< "$status"; then health="healthy"; fi
     id_short="${id:0:12}"
     # details record via unified envelope
     summary="container ${name} ${state}"

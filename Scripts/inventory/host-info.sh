@@ -87,7 +87,7 @@ gateway=""
 ip4=""
 ip6=""
 if command -v ip > /dev/null 2>&1; then
-  if ip route 2> /dev/null | grep -q '^default'; then
+  if grep -q '^default' < <(ip route 2> /dev/null); then
     default_iface=$(ip route | awk '/^default/{print $5; exit}')
     gateway=$(ip route | awk '/^default/{print $3; exit}')
     ip4=$(ip -4 -o addr show dev "$default_iface" 2> /dev/null | awk '{print $4; exit}')

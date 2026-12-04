@@ -82,7 +82,7 @@ pick_method() {
     auto)
       # Kopia isn't in the default Debian/Fedora repos (it needs kopia's own
       # repo), so only use the package manager when it can actually find it
-      if command -v apt-cache > /dev/null 2>&1 && apt-cache policy kopia 2> /dev/null | grep -q 'Candidate: [0-9]'; then
+      if command -v apt-cache > /dev/null 2>&1 && grep -q 'Candidate: [0-9]' < <(apt-cache policy kopia 2> /dev/null); then
         echo apt
         return
       fi

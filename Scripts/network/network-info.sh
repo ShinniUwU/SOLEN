@@ -51,7 +51,7 @@ gateway=""
 default_iface=""
 if command -v ip > /dev/null 2>&1; then
   # Detect default route
-  if ip route show default 2> /dev/null | grep -q '^default'; then
+  if grep -q '^default' < <(ip route show default 2> /dev/null); then
     gateway=$(ip route show default | awk '/^default/ {print $3; exit}')
     default_iface=$(ip route show default | awk '/^default/ {print $5; exit}')
   fi

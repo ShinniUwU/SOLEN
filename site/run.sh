@@ -107,7 +107,7 @@ fi
 
 EXTRACT_DIR="${WORKDIR}/solen"; mkdir -p "$EXTRACT_DIR"
 # Basic tarball safety: no absolute paths or parent traversals
-if tar -tzf "$TARBALL_PATH" | grep -Eq '^/|(^|/)[.]{2}(/|$)'; then
+if grep -Eq '^/|(^|/)[.]{2}(/|$)' < <(tar -tzf "$TARBALL_PATH"); then
   echo "tarball contains unsafe paths" >&2; exit 4
 fi
 tar -xzf "$TARBALL_PATH" -C "$EXTRACT_DIR"
