@@ -11,6 +11,9 @@ solen_init_flags() {
   : "${SOLEN_FLAG_YES:=0}"
   : "${SOLEN_FLAG_JSON:=${SOLEN_JSON:-0}}"
   : "${SOLEN_FLAG_DRYRUN:=1}"
+  # SOLEN_ASSUME_YES=1 is the documented non-interactive equivalent of --yes
+  # (used by systemd units and automation)
+  if [ "${SOLEN_ASSUME_YES:-0}" = "1" ]; then SOLEN_FLAG_YES=1; fi
   if [ "${SOLEN_FLAG_YES}" = "1" ]; then SOLEN_FLAG_DRYRUN=0; fi
 }
 
@@ -43,15 +46,16 @@ solen_err() { echo -e "\033[0;31m❌ $*\033[0m" 1>&2; }
 # Section header for human-readable output
 solen_head() { echo -e "\033[0;34m--- $* ---\033[0m"; }
 
-# Minimal JSON string escaper
-solen_json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+# JSON string escaper: backslash, quote, tab, CR, and embedded newlines
+solen_json_escape() {
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e 's/\t/\\t/g' -e 's/\r/\\r/g' |
+    awk 'NR>1{printf "\\n"} {printf "%s", $0}'
+}
 
 # Emit a single JSON record with optional extra fields
 # Usage: solen_json_record <status> <summary> <actions_text> <extra_json_fields>
 solen_json_record() {
   local status="$1" summary="$2" actions_text="${3:-}" extra="${4:-}"
-  # Escape JSON
-  _esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
   local host
   host="$(solen_host)"
   # Convert actions_text (newline-separated) to JSON array
@@ -62,7 +66,7 @@ solen_json_record() {
     while IFS= read -r line; do
       [ -z "$line" ] && continue
       local e
-      e="$(_esc "$line")"
+      e="$(solen_json_escape "$line")"
       if [ $first -eq 0 ]; then actions_json+=" ,"; else first=0; fi
       actions_json+="\"$e\""
     done << EOF
@@ -71,7 +75,7 @@ EOF
     actions_json+="]"
   fi
   printf '{"status":"%s","summary":"%s","ts":"%s","host":"%s","actions":%s%s}\n' \
-    "$(_esc "$status")" "$(_esc "$summary")" "$(solen_ts)" "$(_esc "$host")" "$actions_json" \
+    "$(solen_json_escape "$status")" "$(solen_json_escape "$summary")" "$(solen_ts)" "$(solen_json_escape "$host")" "$actions_json" \
     "${extra:+,${extra}}"
 }
 
@@ -91,3 +95,59 @@ else
   solen_policy_allows_service_restart() { return 0; }
   solen_policy_allows_prune_path() { return 0; }
 fi
+
+# --- sshd effective configuration ---
+# sshd uses the FIRST value it reads for most keywords, Include files are read
+# where the Include line appears, and everything after a Match line is
+# conditional. Reading the last occurrence in sshd_config (as grep/awk would)
+# reports the wrong value whenever drop-ins (e.g. cloud-init's
+# sshd_config.d/50-cloud-init.conf) or SOLEN-managed blocks are involved.
+
+# _solen_sshd_scan <lowercase-key> <file> [depth]
+# Prints the first global value; returns 0 found, 1 not found, 2 hit Match.
+_solen_sshd_scan() {
+  local key="$1" f="$2" depth="${3:-0}" line k rest pat inc r
+  [ "$depth" -gt 8 ] && return 1
+  [ -r "$f" ] || return 1
+  while IFS= read -r line || [ -n "$line" ]; do
+    line="${line%%#*}"
+    line="${line/=/ }"
+    read -r k rest <<< "$line"
+    [ -z "$k" ] && continue
+    k="$(printf '%s' "$k" | tr '[:upper:]' '[:lower:]')"
+    case "$k" in
+      match) return 2 ;;
+      include)
+        for pat in $rest; do
+          case "$pat" in /*) ;; *) pat="/etc/ssh/$pat" ;; esac
+          for inc in $pat; do
+            [ -e "$inc" ] || continue
+            _solen_sshd_scan "$key" "$inc" $((depth + 1))
+            r=$?
+            [ $r -eq 0 ] && return 0
+          done
+        done
+        ;;
+      "$key")
+        printf '%s\n' "$rest"
+        return 0
+        ;;
+    esac
+  done < "$f"
+  return 1
+}
+
+# solen_sshd_value <Keyword> [config]
+# Prints the effective global value of an sshd keyword, or "unset".
+# Uses `sshd -T` when it works (needs root), else parses config + Includes.
+solen_sshd_value() {
+  local key conf="${2:-/etc/ssh/sshd_config}" v=""
+  key="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
+  if command -v sshd > /dev/null 2>&1 && [ "$conf" = "/etc/ssh/sshd_config" ]; then
+    v="$(sshd -T 2> /dev/null | awk -v k="$key" 'tolower($1)==k { $1=""; sub(/^ +/, ""); print; exit }')"
+  fi
+  if [ -z "$v" ]; then
+    v="$(_solen_sshd_scan "$key" "$conf")" || true
+  fi
+  printf '%s\n' "${v:-unset}"
+}

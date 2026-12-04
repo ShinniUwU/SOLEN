@@ -20,6 +20,7 @@ type solen_init_flags > /dev/null 2>&1 || solen_init_flags() {
   : "${SOLEN_FLAG_YES:=0}"
   : "${SOLEN_FLAG_JSON:=0}"
   : "${SOLEN_FLAG_DRYRUN:=1}"
+  [ "${SOLEN_ASSUME_YES:-0}" = 1 ] && SOLEN_FLAG_YES=1
   [ "$SOLEN_FLAG_YES" = 1 ] && SOLEN_FLAG_DRYRUN=0 || true
 }
 type solen_parse_common_flag > /dev/null 2>&1 || solen_parse_common_flag() {

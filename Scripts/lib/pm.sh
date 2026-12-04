@@ -49,7 +49,8 @@ pm_check_updates_count() {
       else echo 0; fi
       ;;
     dnf)
-      (dnf -q check-update 2> /dev/null | awk 'END{print NR+0}') || echo 0
+      # count package lines only (name.arch version repo); exit 100 = updates
+      (dnf -q check-update 2> /dev/null | awk '/^[^[:space:]]+\.[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+$/ {c++} END{print c+0}') || echo 0
       ;;
     pacman)
       (checkupdates 2> /dev/null | wc -l | tr -d ' ') || echo 0

@@ -29,6 +29,7 @@ type solen_init_flags > /dev/null 2>&1 || solen_init_flags() {
   : "${SOLEN_FLAG_YES:=0}"
   : "${SOLEN_FLAG_JSON:=0}"
   : "${SOLEN_FLAG_DRYRUN:=1}"
+  [ "${SOLEN_ASSUME_YES:-0}" = 1 ] && SOLEN_FLAG_YES=1
   [ "$SOLEN_FLAG_YES" = 1 ] && SOLEN_FLAG_DRYRUN=0 || true
 }
 type solen_parse_common_flag > /dev/null 2>&1 || solen_parse_common_flag() {
@@ -212,6 +213,9 @@ interactive_select_scope_if_missing() {
   fi
 }
 
+REPO_ROOT="$(cd "${THIS_DIR}/../.." && pwd)"
+repo_q="$(printf '%q' "$REPO_ROOT")"
+
 plan_lines=()
 add() { plan_lines+=("$1"); }
 
@@ -286,7 +290,7 @@ install_starship_hook_user() {
 }
 
 install_motd_hooks_global() {
-  echo "$(cat "${THIS_DIR}/../../asset/shell/hooks/profile.d_solen.sh")" | sudo tee /etc/profile.d/solen.sh > /dev/null
+  sudo tee /etc/profile.d/solen.sh < "${THIS_DIR}/../../asset/shell/hooks/profile.d_solen.sh" > /dev/null
   # update-motd hook for SSH logins (Debian/Ubuntu/Proxmox)
   if [ -d /etc/update-motd.d ]; then
     sudo tee /etc/update-motd.d/90-solen > /dev/null << 'E'
@@ -298,7 +302,8 @@ E
     sudo chmod +x /etc/update-motd.d/90-solen
   fi
   if command -v fish > /dev/null 2>&1; then
-    echo "$(cat "${THIS_DIR}/../../asset/shell/hooks/conf.d_solen.fish")" | sudo tee /etc/fish/conf.d/solen.fish > /dev/null
+    sudo mkdir -p /etc/fish/conf.d
+    sudo tee /etc/fish/conf.d/solen.fish < "${THIS_DIR}/../../asset/shell/hooks/conf.d_solen.fish" > /dev/null
   fi
 }
 
@@ -332,7 +337,8 @@ if [[ $do_uninstall -eq 1 || $do_uninstall_all -eq 1 ]]; then
     else
       add "systemctl --user disable --now solen-kopia-maintenance.timer || true"
       add "systemctl --user disable --now solen-backups@etc.timer || true # adjust profile names"
-      add "rm -rf \"$HOME/.config/systemd/user/solen-*\" || true"
+      # glob must stay outside the quotes or it never expands
+      add "rm -f \"$HOME/.config/systemd/user/\"solen-* || true"
       add "systemctl --user daemon-reload || true"
       add "rm -rf \"$HOME/.config/solen\" || true"
     fi
@@ -376,24 +382,26 @@ else
 
   # Copy shell assets
   if [[ $copy_shell_assets -eq 1 ]]; then
+    # Absolute source path (cwd is wherever the user ran this from); files
+    # only, since asset/shell also holds the hooks/ directory
     if [[ "$scope" == "global" ]]; then
       add "sudo mkdir -p /etc/solen"
-      add "sudo install -m 0644 asset/shell/* /etc/solen/"
+      add "sudo find ${repo_q}/asset/shell -maxdepth 1 -type f -exec install -m 0644 {} /etc/solen/ \\;"
     else
       add "mkdir -p \"$HOME/.config/solen\""
-      add "install -m 0644 asset/shell/* \"$HOME/.config/solen/\""
+      add "find ${repo_q}/asset/shell -maxdepth 1 -type f -exec install -m 0644 {} \"$HOME/.config/solen/\" \\;"
     fi
   fi
 
   # Units installation/enabling
   if [[ -n "$units_scope" ]]; then
     if [[ "$units_scope" == "user" ]]; then
-      add "./serverutils install-units --user"
+      add "${repo_q}/serverutils install-units --user"
       add "systemctl --user daemon-reload"
       add "systemctl --user enable --now solen-kopia-maintenance.timer"
       add "# Per-profile backups timer: systemctl --user enable --now solen-backups@etc.timer"
     else
-      add "sudo ./serverutils install-units --global"
+      add "sudo ${repo_q}/serverutils install-units --global"
       add "sudo systemctl daemon-reload"
       add "sudo systemctl enable --now solen-kopia-maintenance-system.timer"
       add "# Per-profile backups timer: sudo systemctl enable --now solen-backups-system@etc.timer"
@@ -440,7 +448,7 @@ for cmd in "${plan_lines[@]}"; do
       install_starship_hook_user
       changed=$((changed + 1))
       ;;
-    sudo* | ./serverutils* | systemctl* | rm* | \#*)
+    sudo* | "${REPO_ROOT}/serverutils"* | "${repo_q}/serverutils"* | systemctl* | rm* | find* | \#*)
       set +e
       bash -lc "$cmd"
       rc=$?

@@ -61,141 +61,82 @@ solen__path_has_prefix() { # haystack_path candidate_prefix
   return 1
 }
 
-solen__read_inline_list() { # input like: key: ["a", "b", c]
-  local line="$1"
-  local inside="${line#*[}"
-  inside="${inside%]*}"
-  # split by comma
-  local IFS=,
-  read -r -a parts <<< "$inside"
-  for it in "${parts[@]}"; do
-    it="${it## }"
-    it="${it%% }"
-    it="${it%\r}"
-    it="${it%\n}"
-    it="${it%\,}"
-    it="${it#\"}"
-    it="${it%\"}"
-    it="${it#\'}"
-    it="${it%\'}"
-    [[ -n "$it" ]] && printf '%s\n' "$it"
-  done
+solen__policy_add() { # mode sub key value -> append to the matching list
+  local mode="$1" sub="$2" key="$3" val="$4"
+  [[ -z "$val" ]] && return 0
+  case "${mode}:${sub}:${key}" in
+    allow::tokens) _SOLEN_ALLOW_TOKENS+=("$val") ;;
+    allow:services:restart) _SOLEN_ALLOW_SERV_RESTART+=("$val") ;;
+    deny:services:restart) _SOLEN_DENY_SERV_RESTART+=("$val") ;;
+    allow:paths:prune) _SOLEN_ALLOW_PATHS_PRUNE+=("$val") ;;
+    deny:paths:prune) _SOLEN_DENY_PATHS_PRUNE+=("$val") ;;
+  esac
 }
 
+solen__policy_unquote() { # strip surrounding quotes, or a trailing " # comment"
+  local v="$1"
+  v="${v#"${v%%[![:space:]]*}"}"
+  case "$v" in
+    \"*) v="${v#\"}" && v="${v%%\"*}" ;;
+    \'*) v="${v#\'}" && v="${v%%\'*}" ;;
+    *)
+      v="${v%%[[:space:]]#*}"
+      v="${v%"${v##*[![:space:]]}"}"
+      ;;
+  esac
+  printf '%s' "$v"
+}
+
+# Fallback YAML reader (no yq): a line-by-line state machine for the policy
+# shape only. Every line is processed exactly once; a list ends at the next
+# key, so a section that follows a multi-line list is not skipped.
 solen__policy_load_awk() {
   local f="$1"
-  local mode="" sub=""
-  while IFS= read -r line; do
-    # normalize tabs
-    case "$line" in $'\t'*) line="${line//$'\t'/  }" ;; esac
-    # state transitions
-    if [[ "$line" =~ ^[[:space:]]*allow: ]]; then
-      mode="allow"
+  local mode="" sub="" key="" line indent body k rest item
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    line="${line//$'\t'/  }"
+    line="${line%$'\r'}"
+    body="${line#"${line%%[![:space:]]*}"}"
+    [[ -z "$body" || "$body" == \#* ]] && continue
+    indent=$((${#line} - ${#body}))
+    # list item under the current key
+    if [[ "$body" == "- "* || "$body" == "-" ]]; then
+      [[ -n "$key" ]] && solen__policy_add "$mode" "$sub" "$key" "$(solen__policy_unquote "${body#-}")"
+      continue
+    fi
+    [[ "$body" == *:* ]] || continue
+    k="${body%%:*}"
+    rest="${body#*:}"
+    if [[ $indent -eq 0 ]]; then
+      mode=""
       sub=""
+      key=""
+      [[ "$k" == allow || "$k" == deny ]] && mode="$k"
       continue
     fi
-    if [[ "$line" =~ ^[[:space:]]*deny: ]]; then
-      mode="deny"
-      sub=""
-      continue
-    fi
-    if [[ "$line" =~ ^[[:space:]]*services: ]]; then
-      sub="services"
-      continue
-    fi
-    if [[ "$line" =~ ^[[:space:]]*paths: ]]; then
-      sub="paths"
-      continue
-    fi
-    if [[ "$line" =~ ^[[:space:]]*tokens: ]]; then
-      if [[ "$line" =~ \[.*\] ]]; then
-        while IFS= read -r item; do _SOLEN_ALLOW_TOKENS+=("$item"); done < <(solen__read_inline_list "$line")
-        continue
-      fi
-      # read multi-line list that follows under allow: tokens:
-      while IFS= read -r nxt; do
-        [[ ! "$nxt" =~ ^[[:space:]]*-[[:space:]] ]] && {
-          line="$nxt"
-          break
-        }
-        nxt="${nxt#*- }"
-        nxt="${nxt## }"
-        nxt="${nxt%% }"
-        nxt="${nxt#\"}"
-        nxt="${nxt%\"}"
-        nxt="${nxt#\'}"
-        nxt="${nxt%\'}"
-        [[ -n "$nxt" ]] && _SOLEN_ALLOW_TOKENS+=("$nxt")
+    [[ -n "$mode" ]] || continue
+    case "$k" in
+      services | paths)
+        sub="$k"
+        key=""
+        ;;
+      tokens)
+        sub=""
+        key="tokens"
+        ;;
+      restart | prune | enable) key="$k" ;;
+      *) key="" ;;
+    esac
+    # inline list: key: ["a", "b"]
+    if [[ -n "$key" && "$rest" == *\[*\]* ]]; then
+      rest="${rest#*[}"
+      rest="${rest%]*}"
+      local IFS=,
+      for item in $rest; do
+        solen__policy_add "$mode" "$sub" "$key" "$(solen__policy_unquote "$item")"
       done
-      continue
-    fi
-    # services.restart / services.enable
-    if [[ "$mode" == "allow" && "$sub" == "services" && "$line" =~ ^[[:space:]]*restart: ]]; then
-      if [[ "$line" =~ \[.*\] ]]; then
-        while IFS= read -r item; do _SOLEN_ALLOW_SERV_RESTART+=("$item"); done < <(solen__read_inline_list "$line")
-      else
-        while IFS= read -r nxt; do
-          [[ ! "$nxt" =~ ^[[:space:]]*-[[:space:]] ]] && {
-            line="$nxt"
-            break
-          }
-          nxt="${nxt#*- }"
-          nxt="${nxt## }"
-          nxt="${nxt%% }"
-          nxt="${nxt#\"}"
-          nxt="${nxt%\"}"
-          nxt="${nxt#\'}"
-          nxt="${nxt%\'}"
-          [[ -n "$nxt" ]] && _SOLEN_ALLOW_SERV_RESTART+=("$nxt")
-        done
-      fi
-      continue
-    fi
-    # paths.prune
-    if [[ "$sub" == "paths" && "$line" =~ ^[[:space:]]*prune: ]]; then
-      local arrname="_SOLEN_ALLOW_PATHS_PRUNE"
-      if [[ "$mode" == "deny" ]]; then arrname="_SOLEN_DENY_PATHS_PRUNE"; fi
-      if [[ "$line" =~ \[.*\] ]]; then
-        while IFS= read -r item; do eval "$arrname+=(\"\$item\")"; done < <(solen__read_inline_list "$line")
-      else
-        while IFS= read -r nxt; do
-          [[ ! "$nxt" =~ ^[[:space:]]*-[[:space:]] ]] && {
-            line="$nxt"
-            break
-          }
-          nxt="${nxt#*- }"
-          nxt="${nxt## }"
-          nxt="${nxt%% }"
-          nxt="${nxt#\"}"
-          nxt="${nxt%\"}"
-          nxt="${nxt#\'}"
-          nxt="${nxt%\'}"
-          [[ -n "$nxt" ]] && eval "$arrname+=(\"\$nxt\")"
-        done
-      fi
-      continue
-    fi
-    # deny.services.restart
-    if [[ "$mode" == "deny" && "$sub" == "services" && "$line" =~ ^[[:space:]]*restart: ]]; then
-      if [[ "$line" =~ \[.*\] ]]; then
-        while IFS= read -r item; do _SOLEN_DENY_SERV_RESTART+=("$item"); done < <(solen__read_inline_list "$line")
-      else
-        while IFS= read -r nxt; do
-          [[ ! "$nxt" =~ ^[[:space:]]*-[[:space:]] ]] && {
-            line="$nxt"
-            break
-          }
-          nxt="${nxt#*- }"
-          nxt="${nxt## }"
-          nxt="${nxt%% }"
-          nxt="${nxt#\"}"
-          nxt="${nxt%\"}"
-          nxt="${nxt#\'}"
-          nxt="${nxt%\'}"
-          [[ -n "$nxt" ]] && _SOLEN_DENY_SERV_RESTART+=("$nxt")
-        done
-      fi
-      continue
+      unset IFS
+      key=""
     fi
   done < "$f"
 }

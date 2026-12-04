@@ -141,7 +141,7 @@ ensure_min_libs() {
 #!/usr/bin/env bash
 solen_ts() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 solen_host() { hostname 2>/dev/null || uname -n; }
-solen_init_flags() { : "${SOLEN_FLAG_YES:=0}"; : "${SOLEN_FLAG_JSON:=${SOLEN_JSON:-0}}"; : "${SOLEN_FLAG_DRYRUN:=1}"; [ "$SOLEN_FLAG_YES" = 1 ] && SOLEN_FLAG_DRYRUN=0 || true; }
+solen_init_flags() { : "${SOLEN_FLAG_YES:=0}"; : "${SOLEN_FLAG_JSON:=${SOLEN_JSON:-0}}"; : "${SOLEN_FLAG_DRYRUN:=1}"; [ "${SOLEN_ASSUME_YES:-0}" = 1 ] && SOLEN_FLAG_YES=1; [ "$SOLEN_FLAG_YES" = 1 ] && SOLEN_FLAG_DRYRUN=0 || true; }
 solen_parse_common_flag() { case "$1" in --yes|-y) SOLEN_FLAG_YES=1; SOLEN_FLAG_DRYRUN=0; return 0;; --dry-run) SOLEN_FLAG_DRYRUN=1; return 0;; --json) SOLEN_FLAG_JSON=1; return 0;; esac; return 1; }
 solen_info() { echo -e "\033[0;36mℹ️  $*\033[0m"; }
 solen_ok()   { echo -e "\033[0;32m✅ $*\033[0m"; }
