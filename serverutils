@@ -960,6 +960,7 @@ Usage:
     # --all: also timers, config, state and the installed copy (~/.serverutils is kept)
   serverutils install-units [--user|--global] [--force]
   serverutils setup                 # quickstart policy + units install
+  serverutils setup --guided        # first-time setup: a few questions, a plan, then apply
   serverutils setup-motd            # print shell config snippet to enable auto-MOTD
   serverutils setup-motd-system     # print system-wide SSH MOTD snippets (update-motd/profile.d)
   serverutils update [--check|--apply|--rollback] [--channel ch] [--yes]
@@ -1259,7 +1260,14 @@ main() {
     install-scripts) cmd_install_scripts "$@" ;;
     uninstall-scripts) cmd_uninstall_scripts "$@" ;;
     install-units) cmd_install_units "$@" ;;
-    setup) cmd_setup_quickstart "$@" ;;
+    setup)
+      if [[ "${1:-}" == "--guided" ]]; then
+        shift
+        cmd_run install/guided -- "$@"
+      else
+        cmd_setup_quickstart "$@"
+      fi
+      ;;
     setup-motd) cmd_setup_motd "$@" ;;
     setup-motd-system) cmd_setup_motd_system "$@" ;;
     update)

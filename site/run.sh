@@ -32,6 +32,13 @@ while [[ $# -gt 0 ]]; do
 done
 INSTALL_ARGS=("${BOOT_ARGS[@]}"); [[ $# -gt 0 ]] && INSTALL_ARGS+=("$@")
 
+# No installer flags on a terminal: run the guided setup instead of guessing.
+# Any flag (or SOLEN_NO_GUIDED=1) keeps the classic flag-driven install.
+GUIDED=0
+if [[ ${#INSTALL_ARGS[@]} -eq 0 && "${SOLEN_NO_GUIDED:-0}" != "1" ]] && { : < /dev/tty; } 2>/dev/null && [[ -t 1 ]]; then
+  GUIDED=1
+fi
+
 # Determine desired scope from forwarded flags (default: user) and ensure flag is passed through
 SCOPE="user"; HAVE_SCOPE_FLAG=0
 for a in "${INSTALL_ARGS[@]}"; do
@@ -203,6 +210,16 @@ LIB
 
 # Ensure libs exist before running installer or update checks
 ensure_min_libs "$PERSIST_DIR"
+
+if [[ $GUIDED -eq 1 ]]; then
+  if [[ -f "$PERSIST_DIR/Scripts/install/guided.sh" ]]; then
+    # Prime update cache quietly so the first MOTD knows the latest version
+    if command -v jq >/dev/null 2>&1; then ( cd "$PERSIST_DIR" && Scripts/update/check.sh --quiet >/dev/null 2>&1 || true ); fi
+    ( cd "$PERSIST_DIR" && SOLEN_RUN_QUIET=1 ./serverutils setup --guided )
+    exit $?
+  fi
+  # Older release without the guided script: continue with the default flags
+fi
 
 echo "==> Running installer (dry-run unless --yes provided)"
 ( cd "$PERSIST_DIR" && ./serverutils install "${INSTALL_ARGS[@]}" )

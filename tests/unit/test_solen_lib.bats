@@ -203,3 +203,41 @@ setup() {
   run solen_head "Section"
   [[ "$status" -eq 0 ]]
 }
+
+# =============================================================================
+# solen_spin
+# =============================================================================
+
+@test "solen_spin returns the command's exit code" {
+  run solen_spin "ok step" true
+  [[ "$status" -eq 0 ]]
+  run solen_spin "bad step" bash -c 'exit 3'
+  [[ "$status" -eq 3 ]]
+}
+
+@test "solen_spin shows the command output only on failure" {
+  run solen_spin "quiet step" bash -c 'echo hidden-output'
+  [[ "$output" != *hidden-output* ]]
+  run solen_spin "loud step" bash -c 'echo shown-output; exit 1'
+  [[ "$output" == *shown-output* ]]
+}
+
+# =============================================================================
+# bigtext (Scripts/lib/bigtext.sh)
+# =============================================================================
+
+@test "solen_bigtext prints 5 rows" {
+  source "${SOLEN_ROOT:-$BATS_TEST_DIRNAME/../..}/Scripts/lib/bigtext.sh"
+  run solen_bigtext "web-01" "#"
+  [[ "$status" -eq 0 ]]
+  [[ "${#lines[@]}" -eq 5 ]]
+}
+
+@test "solen_bigtext_width matches the widest rendered row" {
+  source "${SOLEN_ROOT:-$BATS_TEST_DIRNAME/../..}/Scripts/lib/bigtext.sh"
+  w=$(solen_bigtext_width "velvetcore")
+  max=0
+  while IFS= read -r row; do ((${#row} > max)) && max=${#row}; done < <(solen_bigtext "velvetcore" "#")
+  [[ "$w" -eq 59 ]]
+  [[ "$max" -le "$w" ]]
+}

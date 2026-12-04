@@ -43,6 +43,47 @@ solen_ok() { echo -e "\033[0;32m✅ $*\033[0m"; }
 solen_warn() { echo -e "\033[0;33m⚠️  $*\033[0m"; }
 solen_err() { echo -e "\033[0;31m❌ $*\033[0m" 1>&2; }
 
+# solen_spin "message" cmd [args...]
+# Runs cmd with its output captured; shows a spinner on a terminal, then
+# "✓ message" or "✗ message" plus the last lines of output on failure.
+# Returns cmd's exit code. Run `sudo -v` first if cmd may prompt for a password.
+solen_spin() {
+  local msg="$1"
+  shift
+  local log rc=0
+  log="$(mktemp)"
+  if [[ -t 2 && "${SOLEN_FLAG_JSON:-0}" != "1" && "${SOLEN_PLAIN:-0}" != "1" ]]; then
+    local -a frames=('⠋' '⠙' '⠹' '⠸' '⠼' '⠴' '⠦' '⠧' '⠇' '⠏')
+    local i=0 pid
+    "$@" > "$log" 2>&1 &
+    pid=$!
+    while kill -0 "$pid" 2> /dev/null; do
+      printf '\r  \033[0;36m%s\033[0m %s' "${frames[i % 10]}" "$msg" >&2
+      i=$((i + 1))
+      sleep 0.1
+    done
+    wait "$pid" || rc=$?
+    printf '\r\033[K' >&2
+    if [[ $rc -eq 0 ]]; then
+      printf '  \033[0;32m✓\033[0m %s\n' "$msg" >&2
+    else
+      printf '  \033[0;31m✗\033[0m %s (exit %s)\n' "$msg" "$rc" >&2
+    fi
+  else
+    "$@" > "$log" 2>&1 || rc=$?
+    if [[ $rc -eq 0 ]]; then
+      printf '  [ok] %s\n' "$msg" >&2
+    else
+      printf '  [failed] %s (exit %s)\n' "$msg" "$rc" >&2
+    fi
+  fi
+  if [[ $rc -ne 0 ]]; then
+    tail -n 15 "$log" | sed 's/^/      /' >&2
+  fi
+  rm -f "$log"
+  return "$rc"
+}
+
 # Section header for human-readable output
 solen_head() { echo -e "\033[0;34m--- $* ---\033[0m"; }
 
