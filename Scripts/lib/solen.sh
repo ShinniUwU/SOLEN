@@ -137,6 +137,16 @@ _solen_sshd_scan() {
   return 1
 }
 
+# True when firewalld is installed and running. On RHEL/Fedora firewalld owns
+# the nftables ruleset, so callers should prefer it over raw nft/iptables.
+solen_firewalld_active() {
+  command -v firewall-cmd > /dev/null 2>&1 || return 1
+  if command -v systemctl > /dev/null 2>&1 && systemctl is-active --quiet firewalld 2> /dev/null; then
+    return 0
+  fi
+  [ "$(firewall-cmd --state 2> /dev/null)" = "running" ]
+}
+
 # solen_sshd_value <Keyword> [config]
 # Prints the effective global value of an sshd keyword, or "unset".
 # Uses `sshd -T` when it works (needs root), else parses config + Includes.

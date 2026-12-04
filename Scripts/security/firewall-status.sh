@@ -50,7 +50,13 @@ details=""
 SUDO=""
 if [[ $EUID -ne 0 ]] && sudo -n true 2> /dev/null; then SUDO="sudo -n"; fi
 readable=true
-if command -v ufw > /dev/null 2>&1; then
+if solen_firewalld_active; then
+  kind="firewalld"
+  enabled=true
+  zone="$(firewall-cmd --get-default-zone 2> /dev/null || $SUDO firewall-cmd --get-default-zone 2> /dev/null || true)"
+  out=$($SUDO firewall-cmd --list-all ${zone:+--zone="$zone"} 2> /dev/null) || out=$(firewall-cmd --list-all 2> /dev/null) || readable=false
+  details="$out"
+elif command -v ufw > /dev/null 2>&1; then
   kind="ufw"
   out=$($SUDO ufw status verbose 2> /dev/null) || readable=false
   grep -qi '^status: active' <<< "$out" && enabled=true || enabled=false

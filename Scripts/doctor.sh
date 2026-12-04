@@ -42,7 +42,10 @@ done
 # firewall status
 fw_kind="none"
 fw_enabled=false
-if command -v ufw > /dev/null 2>&1; then
+if solen_firewalld_active; then
+  fw_kind=firewalld
+  fw_enabled=true
+elif command -v ufw > /dev/null 2>&1; then
   fw_kind=ufw
   grep -qi '^status: active' < <(ufw status 2> /dev/null) && fw_enabled=true
 elif command -v nft > /dev/null 2>&1; then

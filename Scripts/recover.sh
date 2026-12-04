@@ -66,6 +66,9 @@ case "$target" in
     add "sudo nft list chain inet filter input >/dev/null 2>&1 && sudo nft 'chain inet filter input { policy accept; }' || true"
     add "sudo iptables -P INPUT ACCEPT; sudo iptables -P OUTPUT ACCEPT || true"
     add "sudo ip6tables -P INPUT ACCEPT; sudo ip6tables -P OUTPUT ACCEPT || true"
+    # firewalld: stop it for this boot only (not disabled), which reopens
+    # inbound traffic now while keeping the saved config for later
+    add "systemctl is-active --quiet firewalld 2>/dev/null && sudo systemctl stop firewalld || true"
     ;;
   motd)
     add "# Remove system-wide MOTD wrappers if any (update-motd/profile.d/fish)"

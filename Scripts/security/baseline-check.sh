@@ -68,7 +68,10 @@ fi
 # firewall
 fw="none"
 fw_enabled=0
-if command -v ufw > /dev/null 2>&1; then
+if solen_firewalld_active; then
+  fw="firewalld"
+  fw_enabled=1
+elif command -v ufw > /dev/null 2>&1; then
   fw="ufw"
   if grep -qi '^status: active' < <(ufw status 2> /dev/null); then fw_enabled=1; fi
 elif command -v nft > /dev/null 2>&1; then
