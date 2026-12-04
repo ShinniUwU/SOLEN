@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=SOLEN_PLAIN=1
 EnvironmentFile=-/etc/solen/backups.env
-ExecStart=/usr/local/bin/serverutils run backups/run -- run --profile %i --json
+ExecStart=/usr/local/bin/serverutils run backups/run -- run --profile %i --json --yes
 ExecStartPre=/usr/bin/env mkdir -p /var/log/solen
 StandardOutput=append:/var/log/solen/backups-%i.ndjson
 StandardError=journal

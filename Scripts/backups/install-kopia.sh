@@ -80,11 +80,13 @@ pick_method() {
       return
       ;;
     auto)
-      if command -v apt > /dev/null 2>&1; then
+      # Kopia isn't in the default Debian/Fedora repos (it needs kopia's own
+      # repo), so only use the package manager when it can actually find it
+      if command -v apt-cache > /dev/null 2>&1 && apt-cache policy kopia 2> /dev/null | grep -q 'Candidate: [0-9]'; then
         echo apt
         return
       fi
-      if command -v dnf > /dev/null 2>&1; then
+      if command -v dnf > /dev/null 2>&1 && dnf -q list --available kopia > /dev/null 2>&1; then
         echo dnf
         return
       fi
@@ -103,7 +105,8 @@ if [[ -z "$dest" ]]; then
 fi
 
 arch() {
-  uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/; s/armv7l/arm/; s/armv6l/arm/; s/i386/386/; s/i686/386/'
+  # Kopia release tarballs are named linux-x64 / linux-arm64 / linux-arm
+  uname -m | sed 's/x86_64/x64/; s/amd64/x64/; s/aarch64/arm64/; s/armv7l/arm/; s/armv6l/arm/'
 }
 
 latest_version_cmd='curl -fsSL https://api.github.com/repos/kopia/kopia/releases/latest | sed -n "s/^  \"tag_name\": \"\\(.*\\)\",$/\1/p"'
@@ -116,6 +119,7 @@ fi
 
 tarname="kopia-${version#v}-linux-$(arch).tar.gz"
 url="https://github.com/kopia/kopia/releases/download/${version}/${tarname}"
+sums_url="https://github.com/kopia/kopia/releases/download/${version}/checksums.txt"
 
 actions=""
 case "$chosen" in
@@ -139,6 +143,8 @@ case "$chosen" in
     extracted_dir_q="$(printf '%q' "$extracted_dir")"
     actions+="mkdir -p $dest_q"$'\n'
     actions+="curl -fsSL -o $tar_path_q $url_q"$'\n'
+    # Verify against the release's published checksums before installing
+    actions+="curl -fsSL $(printf '%q' "$sums_url") | grep -E $(printf '%q' "  ${tarname}\$") | sed $(printf '%q' "s|  |  ${work_dir}/|") | sha256sum -c -"$'\n'
     actions+="tar -C $work_dir_q -xzf $tar_path_q"$'\n'
     actions+="install -m 0755 ${extracted_dir_q}/kopia ${dest_q}/kopia"$'\n'
     actions+="rm -rf $work_dir_q"$'\n'
@@ -154,21 +160,39 @@ if [[ $SOLEN_FLAG_DRYRUN -eq 1 || $SOLEN_FLAG_YES -eq 0 ]]; then
     solen_info "dry-run enforced (use --yes to apply)"
     printf '%s' "$actions"
   fi
+  [[ -n "${work_dir:-}" ]] && rm -rf "$work_dir"
   exit 0
 fi
 
 changed=0
+failed=0
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
   if [[ "$line" == \#* ]]; then continue; fi
-  solen_info "$line"
+  [[ $SOLEN_FLAG_JSON -eq 1 ]] || solen_info "$line"
   set +e
-  bash -c "$line"
+  # JSON mode: keep stdout pure NDJSON; tool output goes to stderr (journal)
+  if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then bash -c "$line" >&2; else bash -c "$line"; fi
   rc=$?
   set -e
-  if [[ $rc -eq 0 ]]; then changed=$((changed + 1)); else solen_warn "step failed (rc=$rc): $line"; fi
+  if [[ $rc -eq 0 ]]; then
+    changed=$((changed + 1))
+  else
+    failed=1
+    solen_warn "step failed (rc=$rc): $line" >&2
+    break
+  fi
 done <<< "$actions"
+[[ -n "${work_dir:-}" ]] && rm -rf "$work_dir"
 
+if [[ $failed -eq 1 ]]; then
+  if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
+    solen_json_record error "kopia install failed" "$actions" "\"changed\":${changed},\"code\":10"
+  else
+    solen_err "kopia install failed"
+  fi
+  exit 10
+fi
 if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
   solen_json_record ok "$summary" "$actions" "\"changed\":${changed}"
 else

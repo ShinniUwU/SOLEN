@@ -7,7 +7,7 @@ Wants=network-online.target
 Type=oneshot
 Environment=SOLEN_PLAIN=1
 EnvironmentFile=-/etc/solen/backups.env
-ExecStart=/usr/local/bin/serverutils run backups/maintenance -- --quick --json
+ExecStart=/usr/local/bin/serverutils run backups/maintenance -- --quick --json --yes
 ExecStartPre=/usr/bin/env mkdir -p /var/log/solen
 StandardOutput=append:/var/log/solen/kopia-maintenance.ndjson
 StandardError=journal

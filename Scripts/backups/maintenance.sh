@@ -26,7 +26,7 @@ or uses S3 configuration via environment variables like in backups/run.
 
 Environment (S3 optional):
   SOLEN_KOPIA_S3_BUCKET, SOLEN_KOPIA_S3_REGION, [SOLEN_KOPIA_S3_PREFIX], [SOLEN_KOPIA_S3_ENDPOINT]
-  KOPIA_PASSWORD or KOPIA_PASSWORD_FILE
+  KOPIA_PASSWORD, or KOPIA_PASSWORD_FILE (read into KOPIA_PASSWORD; default ~/.serverutils/kopia-password)
 EOF
 }
 
@@ -81,25 +81,33 @@ repo_path="${dest_root%/}/kopia-repo"
 if [[ -n "${SOLEN_KOPIA_S3_BUCKET:-}" ]]; then repo_kind=s3; fi
 
 KOPIA_PASSWORD_FILE_DEFAULT="${HOME}/.serverutils/kopia-password"
-if [[ -z "${KOPIA_PASSWORD:-}" && -z "${KOPIA_PASSWORD_FILE:-}" ]]; then
-  export KOPIA_PASSWORD_FILE="$KOPIA_PASSWORD_FILE_DEFAULT"
+# kopia reads only KOPIA_PASSWORD; load it in-process, never on a command line
+if [[ -z "${KOPIA_PASSWORD:-}" ]]; then
+  pw_file="${KOPIA_PASSWORD_FILE:-$KOPIA_PASSWORD_FILE_DEFAULT}"
+  if [[ -r "$pw_file" ]]; then
+    KOPIA_PASSWORD="$(< "$pw_file")"
+    export KOPIA_PASSWORD
+  fi
 fi
 
 actions=""
 SUDO=""
-[[ "$repo_kind" == filesystem && "$repo_path" == /var/* ]] && SUDO="sudo -E"
+[[ "$repo_kind" == filesystem && "$repo_path" == /var/* ]] && SUDO="sudo --preserve-env=KOPIA_PASSWORD"
+kopia_cmd="${SUDO:+$SUDO }kopia"
 if [[ "$repo_kind" == filesystem ]]; then
-  actions+=$"$SUDO kopia repository connect filesystem --path \"$repo_path\" 2>/dev/null || $SUDO kopia repository create filesystem --path \"$repo_path\"\n"
+  repo_path_q="$(printf '%q' "$repo_path")"
+  actions+="${kopia_cmd} repository connect filesystem --path ${repo_path_q} 2>/dev/null || ${kopia_cmd} repository create filesystem --path ${repo_path_q}"$'\n'
 else
   region="${SOLEN_KOPIA_S3_REGION:-${AWS_REGION:-}}"
-  endpoint_opt=""
-  [[ -n "${SOLEN_KOPIA_S3_ENDPOINT:-}" ]] && endpoint_opt=" --endpoint=${SOLEN_KOPIA_S3_ENDPOINT}"
-  actions+=$"kopia repository connect s3 --bucket \"${SOLEN_KOPIA_S3_BUCKET}\" --prefix \"${SOLEN_KOPIA_S3_PREFIX:-solen}\" --region \"${region}\"${endpoint_opt} 2>/dev/null || \\\n+kopia repository create s3 --bucket \"${SOLEN_KOPIA_S3_BUCKET}\" --prefix \"${SOLEN_KOPIA_S3_PREFIX:-solen}\" --region \"${region}\"${endpoint_opt}\n"
+  s3_opts="--bucket $(printf '%q' "${SOLEN_KOPIA_S3_BUCKET}") --prefix $(printf '%q' "${SOLEN_KOPIA_S3_PREFIX:-solen}") --region $(printf '%q' "$region")"
+  [[ -n "${SOLEN_KOPIA_S3_ENDPOINT:-}" ]] && s3_opts+=" --endpoint=$(printf '%q' "${SOLEN_KOPIA_S3_ENDPOINT}")"
+  actions+="${kopia_cmd} repository connect s3 ${s3_opts} 2>/dev/null || ${kopia_cmd} repository create s3 ${s3_opts}"$'\n'
 fi
-if [[ "$mode" == "quick" ]]; then
-  actions+=$"$SUDO kopia maintenance run --quick\n"
+# quick is kopia's default; only --full is a flag
+if [[ "$mode" == full ]]; then
+  actions+="${kopia_cmd} maintenance run --full"$'\n'
 else
-  actions+=$"$SUDO kopia maintenance run --full\n"
+  actions+="${kopia_cmd} maintenance run"$'\n'
 fi
 
 summary="kopia maintenance (${mode}) on ${repo_kind} repo"
@@ -115,46 +123,62 @@ if [[ $SOLEN_FLAG_DRYRUN -eq 1 || $SOLEN_FLAG_YES -eq 0 ]]; then
 fi
 
 changed=0
+failed=0
 while IFS= read -r line; do
   [[ -z "$line" ]] && continue
   if [[ "$line" == \#* ]]; then continue; fi
-  solen_info "$line"
+  [[ $SOLEN_FLAG_JSON -eq 1 ]] || solen_info "$line"
   set +e
-  bash -c "$line"
+  # JSON mode: keep stdout pure NDJSON; tool output goes to stderr (journal)
+  if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then bash -c "$line" >&2; else bash -c "$line"; fi
   rc=$?
   set -e
-  if [[ $rc -eq 0 ]]; then changed=$((changed + 1)); else solen_warn "step failed (rc=$rc): $line"; fi
+  if [[ $rc -eq 0 ]]; then
+    changed=$((changed + 1))
+  else
+    failed=$((failed + 1))
+    solen_warn "step failed (rc=$rc): $line" >&2
+  fi
 done <<< "$actions"
 
 maint_info=""
 packs="" contents="" errors=0 compaction_mentions=0
 set +e
-maint_info=$($SUDO env KOPIA_PASSWORD_FILE="${KOPIA_PASSWORD_FILE:-$KOPIA_PASSWORD_FILE_DEFAULT}" kopia maintenance info 2> /dev/null)
+maint_info=$($SUDO kopia maintenance info 2> /dev/null)
 rc_info=$?
-stats_json=$($SUDO env KOPIA_PASSWORD_FILE="${KOPIA_PASSWORD_FILE:-$KOPIA_PASSWORD_FILE_DEFAULT}" kopia content stats --json 2> /dev/null)
+stats_json=$($SUDO kopia content stats --json 2> /dev/null)
 rc_stats=$?
 set -e
 if [[ $rc_info -eq 0 && -n "$maint_info" ]]; then
-  errors=$(printf '%s\n' "$maint_info" | grep -i 'error' | wc -l | tr -d ' ')
-  compaction_mentions=$(printf '%s\n' "$maint_info" | grep -i 'compact' | wc -l | tr -d ' ')
+  # grep exits 1 on zero matches; with pipefail + set -e that used to kill
+  # every healthy run, so count with -c and tolerate "no match"
+  errors=$(printf '%s\n' "$maint_info" | grep -ci 'error' || true)
+  compaction_mentions=$(printf '%s\n' "$maint_info" | grep -ci 'compact' || true)
 fi
 if [[ $rc_stats -eq 0 && -n "$stats_json" ]]; then
-  packs=$(printf '%s' "$stats_json" | sed -n 's/.*"packCount"\s*:\s*\([0-9]\+\).*/\1/p' | head -n1)
-  contents=$(printf '%s' "$stats_json" | sed -n 's/.*"contentCount"\s*:\s*\([0-9]\+\).*/\1/p' | head -n1)
+  packs=$(printf '%s' "$stats_json" | jq -r '.packCount // empty' 2> /dev/null || true)
+  contents=$(printf '%s' "$stats_json" | jq -r '.contentCount // .count // empty' 2> /dev/null || true)
+  [[ "$packs" =~ ^[0-9]+$ ]] || packs=""
+  [[ "$contents" =~ ^[0-9]+$ ]] || contents=""
 fi
 
 if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
   metrics="\"changed\":${changed},\"mode\":\"${mode}\",\"repo_kind\":\"${repo_kind}\""
   [[ -n "$packs" ]] && metrics="$metrics,\"packCount\":${packs}"
   [[ -n "$contents" ]] && metrics="$metrics,\"contentCount\":${contents}"
-  metrics="$metrics,\"compaction_mentions\":${compaction_mentions},\"errors\":${errors}"
-  solen_json_record ok "$summary" "$actions" "${metrics}"
+  metrics="$metrics,\"compaction_mentions\":${compaction_mentions},\"errors\":${errors},\"failed_steps\":${failed}"
+  solen_json_record "$([[ $failed -gt 0 ]] && echo error || echo ok)" "$summary" "$actions" "${metrics}"
 else
   extra=""
   [[ -n "$packs" ]] && extra="$extra packs=$packs"
   [[ -n "$contents" ]] && extra="$extra contents=$contents"
   [[ "$compaction_mentions" != "0" ]] && extra="$extra compaction_mentions=$compaction_mentions"
   [[ "$errors" != "0" ]] && extra="$extra errors=$errors"
-  solen_ok "$summary (changed=${changed}${extra})"
+  if [[ $failed -gt 0 ]]; then
+    solen_err "$summary failed (${failed} step(s) failed${extra})"
+  else
+    solen_ok "$summary (changed=${changed}${extra})"
+  fi
 fi
+[[ $failed -gt 0 ]] && exit 10
 exit 0
