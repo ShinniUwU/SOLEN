@@ -53,7 +53,7 @@ pm_check_updates_count() {
       (dnf -q check-update 2> /dev/null | awk '/^[^[:space:]]+\.[^[:space:]]+[[:space:]]+[^[:space:]]+[[:space:]]+[^[:space:]]+$/ {c++} END{print c+0}') || echo 0
       ;;
     pacman)
-      (checkupdates 2> /dev/null | wc -l | tr -d ' ') || echo 0
+      { checkupdates 2> /dev/null || true; } | wc -l | tr -d ' '
       ;;
     zypper)
       (zypper -q list-updates 2> /dev/null | awk 'NR>2{c++} END{print c+0}') || echo 0

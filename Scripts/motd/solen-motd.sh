@@ -24,6 +24,26 @@ set -Eeuo pipefail
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Optional cross‑distro helpers for updates count
 if [ -f "${THIS_DIR}/../lib/pm.sh" ]; then . "${THIS_DIR}/../lib/pm.sh"; fi
+if [ -f "${THIS_DIR}/../lib/bigtext.sh" ]; then . "${THIS_DIR}/../lib/bigtext.sh"; fi
+
+# Look settings: /etc/solen/motd.conf, then ~/.config/solen/motd.conf, then env.
+#   icons=nerd|none          (env SOLEN_ICONS)          Nerd Font icons, off by default
+#   hostname_banner=1|0      (env SOLEN_MOTD_HOSTNAME)  big hostname, on by default
+MOTD_ICONS="none"
+MOTD_HOSTBANNER=1
+for _conf in /etc/solen/motd.conf "${XDG_CONFIG_HOME:-$HOME/.config}/solen/motd.conf"; do
+  [ -r "$_conf" ] || continue
+  while IFS='=' read -r _k _v; do
+    _v="${_v%%#*}"
+    _v="${_v//[[:space:]\"\']/}"
+    case "${_k//[[:space:]]/}" in
+      icons) MOTD_ICONS="$_v" ;;
+      hostname_banner) MOTD_HOSTBANNER="$_v" ;;
+    esac
+  done < "$_conf"
+done
+MOTD_ICONS="${SOLEN_ICONS:-$MOTD_ICONS}"
+MOTD_HOSTBANNER="${SOLEN_MOTD_HOSTNAME:-$MOTD_HOSTBANNER}"
 
 PLAIN=${SOLEN_PLAIN:-0}
 JSON=${SOLEN_JSON:-0}
@@ -57,6 +77,7 @@ C_DIM=""
 C_OK=""
 C_WARN=""
 C_ERR=""
+C_ICON=""
 
 if [ "$PLAIN" != "1" ] && [ -t 1 ]; then
   C_RESET=$'\033[0m'
@@ -67,9 +88,74 @@ if [ "$PLAIN" != "1" ] && [ -t 1 ]; then
   C_OK=$'\033[32m'
   C_WARN=$'\033[33m'
   C_ERR=$'\033[31m'
+  C_ICON=$'\033[38;5;117m'
 fi
 
 w() { printf "%s\n" "$*"; }
+
+# Nerd Font icon + space for a label, or nothing when icons are off
+ic() {
+  [ "$MOTD_ICONS" = "nerd" ] || return 0
+  local k="$1"
+  if [ "$k" = "os" ]; then
+    k="linux"
+    if [ -r /etc/os-release ]; then
+      local id id_like
+      id="$(. /etc/os-release && echo "${ID:-}")"
+      id_like="$(. /etc/os-release && echo "${ID_LIKE:-}")"
+      case "$id" in
+        debian | ubuntu | fedora | arch | centos | alpine | linuxmint) k="$id" ;;
+        opensuse*) k="opensuse" ;;
+        *) case "$id_like" in *ubuntu*) k=ubuntu ;; *debian*) k=debian ;; *arch*) k=arch ;; *fedora* | *rhel*) k=fedora ;; esac ;;
+      esac
+    fi
+  fi
+  case "$k" in
+    host) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    cpu) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    mem) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    swap) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    disk) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    login) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    net) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    docker) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    podman) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    updates) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    services) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    linux) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    debian) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    ubuntu) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    fedora) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    arch) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    centos) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    alpine) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    opensuse) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+    linuxmint) printf '%s%s%s ' "$C_ICON" '' "$C_RESET" ;;
+  esac
+}
+
+# Big hostname banner in a cyan-to-violet gradient (plain: '#' and no color)
+host_banner() {
+  [ "$MOTD_HOSTBANNER" = "1" ] || return 0
+  command -v solen_bigtext > /dev/null 2>&1 || return 0
+  local name cols width
+  name="$(hostname -s 2> /dev/null || hostname 2> /dev/null || uname -n)"
+  name="${name%%.*}"
+  [ -n "$name" ] || return 0
+  cols="${COLUMNS:-$(tput cols 2> /dev/null || echo 80)}"
+  [ "$cols" -gt "$WIDTH_MAX" ] && cols="$WIDTH_MAX"
+  width="$(solen_bigtext_width "$name")"
+  # too wide for the terminal: skip rather than wrap into a mess
+  [ "$width" -le "$cols" ] || return 0
+  local fill="█"
+  [ "$PLAIN" = "1" ] && fill="#"
+  local -a grad=($'\033[38;5;51m' $'\033[38;5;45m' $'\033[38;5;39m' $'\033[38;5;105m' $'\033[38;5;141m')
+  local i=0 line
+  while IFS= read -r line; do
+    if [ -n "$C_RESET" ]; then printf '%s%s%s\n' "${grad[i]}" "$line" "$C_RESET"; else printf '%s\n' "$line"; fi
+    i=$((i + 1))
+  done < <(solen_bigtext "$name" "$fill")
+}
 trim80() { awk -v W="$WIDTH_MAX" '{s=$0; if(length(s)>W){printf "%s…\n", substr(s,1,W-1)} else print s }'; }
 center() {
   # center to terminal width but cap at WIDTH_MAX
@@ -256,9 +342,10 @@ print_human() {
 
   local title
   title="${C_TITLE}SOLEN System Summary${C_RESET}"
+  host_banner
   center "$title"
-  w "${C_KEY}Host${C_RESET}: ${C_VAL}${host}${C_RESET}"
-  w "${C_KEY}OS${C_RESET}:   ${C_VAL}${os}${C_RESET}  ${C_DIM}kernel${C_RESET} ${kernel}  ${C_DIM}uptime${C_RESET} ${up}"
+  w "$(ic host)${C_KEY}Host${C_RESET}: ${C_VAL}${host}${C_RESET}"
+  w "$(ic os)${C_KEY}OS${C_RESET}:   ${C_VAL}${os}${C_RESET}  ${C_DIM}kernel${C_RESET} ${kernel}  ${C_DIM}uptime${C_RESET} ${up}"
 
   # CPU line with colored loads
   local l15_per_core
@@ -267,8 +354,8 @@ print_human() {
   c1=$(color_for_pct "$(awk -v l="$l1" -v c="$cores" 'BEGIN{ if(c<1)c=1; printf "%.0f", (l*100)/c }')")
   c5=$(color_for_pct "$(awk -v l="$l5" -v c="$cores" 'BEGIN{ if(c<1)c=1; printf "%.0f", (l*100)/c }')")
   c15=$(color_for_pct "$(awk -v l="$l15" -v c="$cores" 'BEGIN{ if(c<1)c=1; printf "%.0f", (l*100)/c }')")
-  printf "%sCPU%s:  load %s%s%s/%s%s%s/%s%s%s  cores %s%s%s  15m/core %s%s%s\n" \
-    "$C_KEY" "$C_RESET" \
+  printf "%s%sCPU%s:  load %s%s%s/%s%s%s/%s%s%s  cores %s%s%s  15m/core %s%s%s\n" \
+    "$(ic cpu)" "$C_KEY" "$C_RESET" \
     "$c1" "$l1" "$C_RESET" \
     "$c5" "$l5" "$C_RESET" \
     "$c15" "$l15" "$C_RESET" \
@@ -281,7 +368,7 @@ print_human() {
   total_g=$(to_gib "$total_m")
   avail_g=$(to_gib "$avail_m")
   mem_val="${C_VAL}${used_g}G${C_RESET}/${C_VAL}${total_g}G${C_RESET} avail ${C_VAL}${avail_g}G${C_RESET}"
-  printf "%s %s %s %s%s%%%s\n" "${C_KEY}Mem${C_RESET}:" "$(vpad "$mem_val" 32)" "$(bar "$mem_pct" 24)" "${C_DIM}" "${mem_pct}" "${C_RESET}"
+  printf "%s %s %s %s%s%%%s\n" "$(ic mem)${C_KEY}Mem${C_RESET}:" "$(vpad "$mem_val" 32)" "$(bar "$mem_pct" 24)" "${C_DIM}" "${mem_pct}" "${C_RESET}"
 
   # Swap line (if any)
   if [ "${swap_total_m:-0}" != "0" ]; then
@@ -289,7 +376,7 @@ print_human() {
     swap_used_g=$(to_gib "$swap_used_m")
     swap_total_g=$(to_gib "$swap_total_m")
     swap_val="${C_VAL}${swap_used_g}G${C_RESET}/${C_VAL}${swap_total_g}G${C_RESET}"
-    printf "%s %s %s %s%s%%%s\n" "${C_KEY}Swap${C_RESET}:" "$(vpad "$swap_val" 32)" "$(bar "$swap_pct" 24)" "${C_DIM}" "${swap_pct}" "${C_RESET}"
+    printf "%s %s %s %s%s%%%s\n" "$(ic swap)${C_KEY}Swap${C_RESET}:" "$(vpad "$swap_val" 32)" "$(bar "$swap_pct" 24)" "${C_DIM}" "${swap_pct}" "${C_RESET}"
   fi
 
   # Disks (top mounts)
@@ -304,7 +391,7 @@ print_human() {
     mnt_short="$mnt"
     [ "${#mnt_short}" -gt 12 ] && mnt_short="${mnt_short:0:11}…"
     disk_val="$(vpad "$mnt_short" 13)${C_VAL}${used}G${C_RESET}/${C_VAL}${total}G${C_RESET}"
-    printf "%s %s %s %s%s%%%s\n" "${C_KEY}Disk${C_RESET}:" "$(vpad "$disk_val" 32)" "$(bar "$pct" 24)" "${C_DIM}" "${pct}" "${C_RESET}"
+    printf "%s %s %s %s%s%%%s\n" "$(ic disk)${C_KEY}Disk${C_RESET}:" "$(vpad "$disk_val" 32)" "$(bar "$pct" 24)" "${C_DIM}" "${pct}" "${C_RESET}"
     printed=$((printed + 1))
     [ $printed -ge 3 ] && break
   done < <(list_mounts)
@@ -315,12 +402,12 @@ print_human() {
     last_line=$(last -n 2 -R -w "$USER" 2> /dev/null | grep -v 'wtmp begins' | head -n1 | sed 's/  \+/ /g')
   fi
   if [ -n "$last_line" ]; then
-    w "${C_KEY}Last login${C_RESET}: ${C_VAL}${last_line}${C_RESET}"
+    w "$(ic login)${C_KEY}Last login${C_RESET}: ${C_VAL}${last_line}${C_RESET}"
   fi
 
   # Network
   local net_line
-  net_line="${C_KEY}Net${C_RESET}:  iface ${C_VAL}${def}${C_RESET}  ${C_DIM}IPv4${C_RESET} ${C_VAL}${if4:-none}${C_RESET}  ${C_DIM}IPv6${C_RESET} ${C_VAL}${if6:-none}${C_RESET}"
+  net_line="$(ic net)${C_KEY}Net${C_RESET}:  iface ${C_VAL}${def}${C_RESET}  ${C_DIM}IPv4${C_RESET} ${C_VAL}${if4:-none}${C_RESET}  ${C_DIM}IPv6${C_RESET} ${C_VAL}${if6:-none}${C_RESET}"
   w "$net_line"
 
   # Soft update reminder (read cached info only; no network here)
@@ -506,7 +593,7 @@ main() {
     local services_file
     if [ -f "$HOME/.config/solen/services" ]; then services_file="$HOME/.config/solen/services"; elif [ -f "/etc/solen/services" ]; then services_file="/etc/solen/services"; fi
     if [ -n "${services_file:-}" ]; then
-      w "${C_TITLE}""Services""${C_RESET}"
+      w "$(ic services)${C_TITLE}""Services""${C_RESET}"
       while IFS= read -r line; do
         [ -z "$line" ] && continue
         grep -q '^#' <<< "$line" && continue
@@ -535,13 +622,13 @@ main() {
     if command -v docker > /dev/null 2>&1; then
       dr=$(docker ps -q 2> /dev/null | wc -l | tr -d ' ' || echo 0)
       dt=$(docker ps -aq 2> /dev/null | wc -l | tr -d ' ' || echo 0)
-      w "${C_TITLE}""Docker""${C_RESET}: running ${C_VAL}${dr}${C_RESET}/${C_VAL}${dt}${C_RESET}"
+      w "$(ic docker)${C_TITLE}""Docker""${C_RESET}: running ${C_VAL}${dr}${C_RESET}/${C_VAL}${dt}${C_RESET}"
       docker ps --format '{{.Names}}' 2> /dev/null | head -n3 | awk '{printf "  - %s\n", $0}'
     fi
     if command -v podman > /dev/null 2>&1; then
       pr=$(podman ps -q 2> /dev/null | wc -l | tr -d ' ' || echo 0)
       pt=$(podman ps -aq 2> /dev/null | wc -l | tr -d ' ' || echo 0)
-      w "${C_TITLE}""Podman""${C_RESET}: running ${C_VAL}${pr}${C_RESET}/${C_VAL}${pt}${C_RESET}"
+      w "$(ic podman)${C_TITLE}""Podman""${C_RESET}: running ${C_VAL}${pr}${C_RESET}/${C_VAL}${pt}${C_RESET}"
       podman ps --format '{{.Names}}' 2> /dev/null | head -n3 | awk '{printf "  - %s\n", $0}'
     fi
     # Updates
@@ -550,7 +637,7 @@ main() {
       pm_detect || true
       upcnt=$(pm_check_updates_count 2> /dev/null || echo 0)
     fi
-    if [ -n "$upcnt" ]; then w "${C_TITLE}""Updates""${C_RESET}: ${C_VAL}${upcnt}${C_RESET}"; fi
+    if [ -n "$upcnt" ]; then w "$(ic updates)${C_TITLE}""Updates""${C_RESET}: ${C_VAL}${upcnt}${C_RESET}"; fi
   fi
 }
 
