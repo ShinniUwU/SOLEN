@@ -314,34 +314,47 @@ uninstall_user_markers() {
     solen_remove_marker_block "$f" "# >>> SOLEN MOTD_ZSH (do not edit) >>>" "# <<< SOLEN MOTD_ZSH (managed) <<<" || true
     solen_remove_marker_block "$f" "# >>> SOLEN MOTD_FISH (do not edit) >>>" "# <<< SOLEN MOTD_FISH (managed) <<<" || true
     solen_remove_marker_block "$f" "# >>> SOLEN BASH_PROFILE_INCLUDE (do not edit) >>>" "# <<< SOLEN BASH_PROFILE_INCLUDE (managed) <<<" || true
+    # --all: also the PATH and Starship blocks (plain uninstall keeps them,
+    # they still work without SOLEN)
+    if [[ $do_uninstall_all -eq 1 ]]; then
+      solen_remove_marker_block "$f" "# >>> SOLEN PATH_USER_LOCAL (do not edit) >>>" "# <<< SOLEN PATH_USER_LOCAL (managed) <<<" || true
+      solen_remove_marker_block "$f" "# >>> SOLEN STARSHIP_BASH (do not edit) >>>" "# <<< SOLEN STARSHIP_BASH (managed) <<<" || true
+    fi
   done
 }
 
+# Uninstalling: assume user scope instead of asking (pass --global for system)
+[[ $do_uninstall -eq 1 || $do_uninstall_all -eq 1 ]] && scope_set=1
 interactive_select_scope_if_missing
 
 if [[ $do_uninstall -eq 1 || $do_uninstall_all -eq 1 ]]; then
-  add "Uninstall runner ($scope)"
+  add "# Uninstall SOLEN ($scope)"
   if [[ $scope == "global" ]]; then
+    [[ $do_uninstall_all -eq 1 ]] && add "sudo ${repo_q}/serverutils uninstall-scripts --global || true"
     add "sudo rm -f /usr/local/bin/serverutils /usr/local/bin/solen"
+    add "sudo rm -f /etc/update-motd.d/90-solen /etc/profile.d/solen.sh /etc/profile.d/solen-motd.sh /etc/fish/conf.d/solen.fish"
   else
+    [[ $do_uninstall_all -eq 1 ]] && add "${repo_q}/serverutils uninstall-scripts --user || true"
     add "rm -f \"$HOME/.local/bin/serverutils\" \"$HOME/.local/bin/solen\""
+    add "remove SOLEN hook blocks from ~/.bashrc ~/.bash_profile ~/.zshrc ~/.config/fish/config.fish"
   fi
   if [[ $do_uninstall_all -eq 1 ]]; then
-    # Units and assets removal plan
+    # Every solen-* unit, whatever backup profiles were enabled
     if [[ "$scope" == "global" ]]; then
-      add "sudo systemctl disable --now solen-kopia-maintenance-system.timer || true"
-      add "sudo systemctl disable --now solen-backups-system@etc.timer || true # adjust profile names"
-      add "sudo rm -f /etc/systemd/system/solen-*.service /etc/systemd/system/solen-*.timer || true"
-      add "sudo systemctl daemon-reload || true"
-      add "sudo rm -rf /etc/solen || true"
+      add "command -v systemctl >/dev/null && sudo systemctl disable --now \$(systemctl list-unit-files 'solen-*' --no-legend 2>/dev/null | awk '{print \$1}' | grep -v '@\\.') 2>/dev/null || true"
+      add "command -v systemctl >/dev/null && sudo systemctl disable --now \$(systemctl list-units 'solen-*' --all --no-legend 2>/dev/null | awk '{print \$1}') 2>/dev/null || true"
+      add "sudo rm -f /etc/systemd/system/solen-*.service /etc/systemd/system/solen-*.timer"
+      add "command -v systemctl >/dev/null && sudo systemctl daemon-reload || true"
+      add "sudo rm -rf /etc/solen /usr/local/share/solen"
     else
-      add "systemctl --user disable --now solen-kopia-maintenance.timer || true"
-      add "systemctl --user disable --now solen-backups@etc.timer || true # adjust profile names"
+      add "command -v systemctl >/dev/null && systemctl --user disable --now \$(systemctl --user list-unit-files 'solen-*' --no-legend 2>/dev/null | awk '{print \$1}' | grep -v '@\\.') 2>/dev/null || true"
+      add "command -v systemctl >/dev/null && systemctl --user disable --now \$(systemctl --user list-units 'solen-*' --all --no-legend 2>/dev/null | awk '{print \$1}') 2>/dev/null || true"
       # glob must stay outside the quotes or it never expands
-      add "rm -f \"$HOME/.config/systemd/user/\"solen-* || true"
-      add "systemctl --user daemon-reload || true"
-      add "rm -rf \"$HOME/.config/solen\" || true"
+      add "rm -f \"$HOME/.config/systemd/user/\"solen-*"
+      add "command -v systemctl >/dev/null && systemctl --user daemon-reload || true"
+      add "rm -rf \"$HOME/.config/solen\" \"${XDG_STATE_HOME:-$HOME/.local/state}/solen\" \"${XDG_DATA_HOME:-$HOME/.local/share}/solen\""
     fi
+    add "# Kept: ~/.serverutils (policy and the Kopia repo password, which is needed to restore backups)"
   fi
 else
   # Install path
@@ -441,6 +454,10 @@ for cmd in "${plan_lines[@]}"; do
       install_motd_hooks_user
       changed=$((changed + 1))
       ;;
+    remove\ SOLEN\ hook\ blocks*)
+      uninstall_user_markers
+      changed=$((changed + 1))
+      ;;
     edit\ ~/.bash_profile*)
       :
       ;; # install_motd_hooks_user already writes .bash_profile; avoid a second, redundant call
@@ -448,7 +465,7 @@ for cmd in "${plan_lines[@]}"; do
       install_starship_hook_user
       changed=$((changed + 1))
       ;;
-    sudo* | "${REPO_ROOT}/serverutils"* | "${repo_q}/serverutils"* | systemctl* | rm* | find* | \#*)
+    sudo* | "${REPO_ROOT}/serverutils"* | "${repo_q}/serverutils"* | systemctl* | command\ -v\ * | rm* | find* | \#*)
       set +e
       bash -lc "$cmd"
       rc=$?

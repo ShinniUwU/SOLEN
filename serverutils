@@ -955,6 +955,9 @@ Usage:
     #          --alias <bin> (install additional alias)
   serverutils install-scripts [--user|--global] [--prefix su-] [--force]
   serverutils uninstall-scripts [--user|--global] [--prefix su-]
+  serverutils uninstall [--all] [--global] [--yes]
+    # default: remove runner links + shell MOTD hooks (dry-run without --yes)
+    # --all: also timers, config, state and the installed copy (~/.serverutils is kept)
   serverutils install-units [--user|--global] [--force]
   serverutils setup                 # quickstart policy + units install
   serverutils setup-motd            # print shell config snippet to enable auto-MOTD
@@ -1060,6 +1063,20 @@ main() {
     install)
       # wrapper to run installer script with flags
       cmd_run install/install -- "$@"
+      ;;
+    uninstall)
+      # serverutils uninstall [--all] [--global] [--yes] [--json]
+      local un_flag="--uninstall" un_scope="--user" a
+      local un_rest=()
+      for a in "$@"; do
+        case "$a" in
+          --all | --everything) un_flag="--uninstall-everything" ;;
+          --global | --system) un_scope="--global" ;;
+          --user) un_scope="--user" ;;
+          *) un_rest+=("$a") ;;
+        esac
+      done
+      cmd_run install/install -- "$un_flag" "$un_scope" "${un_rest[@]}"
       ;;
     list) cmd_list "$@" ;;
     run) cmd_run "$@" ;;
