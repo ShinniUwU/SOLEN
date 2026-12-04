@@ -4,6 +4,7 @@
 #
 #   solen_bigtext_width TEXT        -> prints the rendered width in columns
 #   solen_bigtext TEXT [CHAR]       -> prints 5 rows; CHAR is the fill (default █)
+#   solen_bigtext_slim TEXT         -> same letters squeezed into 3 rows of half-blocks
 #
 # Covers a-z, 0-9, '-', '.', '_' and space; anything else renders as a space.
 # Letters are drawn uppercase.
@@ -81,5 +82,29 @@ solen_bigtext() {
     row="${rows[r]//#/$fill}"
     # drop trailing spaces so narrow terminals don't wrap on blanks
     printf '%s\n' "${row%"${row##*[! ]}"}"
+  done
+}
+
+solen_bigtext_slim() {
+  local -a rows
+  local r c out a b
+  mapfile -t rows < <(solen_bigtext "$1" "#")
+  rows[5]=""
+  for r in 0 2 4; do
+    out=""
+    for ((c = 0; c < ${#rows[r]} || c < ${#rows[r + 1]}; c++)); do
+      a="${rows[r]:c:1}"
+      b="${rows[r + 1]:c:1}"
+      if [[ "$a" == "#" && "$b" == "#" ]]; then
+        out+="█"
+      elif [[ "$a" == "#" ]]; then
+        out+="▀"
+      elif [[ "$b" == "#" ]]; then
+        out+="▄"
+      else
+        out+=" "
+      fi
+    done
+    printf '%s\n' "${out%"${out##*[! ]}"}"
   done
 }

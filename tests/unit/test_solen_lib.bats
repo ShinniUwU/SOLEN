@@ -241,3 +241,11 @@ setup() {
   [[ "$w" -eq 59 ]]
   [[ "$max" -le "$w" ]]
 }
+
+@test "solen_bigtext_slim prints 3 half-block rows" {
+  source "${SOLEN_ROOT:-$BATS_TEST_DIRNAME/../..}/Scripts/lib/bigtext.sh"
+  run solen_bigtext_slim "velvetcore"
+  [[ "$status" -eq 0 ]]
+  [[ "${#lines[@]}" -eq 3 ]]
+  [[ "${lines[0]}" == "█   █ █▀▀▀▀"* ]]
+}

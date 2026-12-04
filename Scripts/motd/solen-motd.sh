@@ -134,7 +134,7 @@ ic() {
   esac
 }
 
-# Big hostname banner in a cyan-to-violet gradient (plain: '#' and no color)
+# Hostname in slim half-block letters, one accent color (plain: 5-row '#', no color)
 host_banner() {
   [ "$MOTD_HOSTBANNER" = "1" ] || return 0
   command -v solen_bigtext > /dev/null 2>&1 || return 0
@@ -147,14 +147,14 @@ host_banner() {
   width="$(solen_bigtext_width "$name")"
   # too wide for the terminal: skip rather than wrap into a mess
   [ "$width" -le "$cols" ] || return 0
-  local fill="█"
-  [ "$PLAIN" = "1" ] && fill="#"
-  local -a grad=($'\033[38;5;51m' $'\033[38;5;45m' $'\033[38;5;39m' $'\033[38;5;105m' $'\033[38;5;141m')
-  local i=0 line
+  if [ "$PLAIN" = "1" ]; then
+    solen_bigtext "$name" "#"
+    return 0
+  fi
+  local line
   while IFS= read -r line; do
-    if [ -n "$C_RESET" ]; then printf '%s%s%s\n' "${grad[i]}" "$line" "$C_RESET"; else printf '%s\n' "$line"; fi
-    i=$((i + 1))
-  done < <(solen_bigtext "$name" "$fill")
+    printf '%s%s%s\n' "$C_ICON" "$line" "$C_RESET"
+  done < <(solen_bigtext_slim "$name")
 }
 trim80() { awk -v W="$WIDTH_MAX" '{s=$0; if(length(s)>W){printf "%s…\n", substr(s,1,W-1)} else print s }'; }
 center() {

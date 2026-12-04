@@ -60,9 +60,11 @@ section() { printf '\n%s%s%s\n' "$B" "$1" "$R"; }
 # --- Welcome ---------------------------------------------------------------
 echo
 if command -v solen_bigtext > /dev/null 2>&1; then
-  fill="█"
-  [[ "${SOLEN_PLAIN:-0}" == "1" ]] && fill="#"
-  while IFS= read -r line; do printf '  %s%s%s\n' "$C" "$line" "$R"; done < <(solen_bigtext "solen" "$fill")
+  if [[ "${SOLEN_PLAIN:-0}" == "1" ]]; then
+    solen_bigtext "solen" "#" | sed 's/^/  /'
+  else
+    while IFS= read -r line; do printf '  %s%s%s\n' "$C" "$line" "$R"; done < <(solen_bigtext_slim "solen")
+  fi
 fi
 os="$(. /etc/os-release 2> /dev/null && echo "${PRETTY_NAME:-}")"
 printf '\n  %sGuided setup%s  %s%s on %s%s\n' "$B" "$R" "$D" "${USER:-$(id -un)}" "${os:-$(uname -s)}" "$R"
