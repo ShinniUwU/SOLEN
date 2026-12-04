@@ -23,7 +23,6 @@ jobs:
   shellcheck:
     name: ShellCheck (bash lints)
     runs-on: ubuntu-latest
-    continue-on-error: true
     steps:
       - name: Check out code
         uses: actions/checkout@v4
@@ -37,8 +36,10 @@ jobs:
           echo "Linting shell scripts with shellcheck"
           shellcheck -V
           # Lint top-level runner and site bootstrap
-          shellcheck -e SC1090 -e SC1091 serverutils site/run.sh || true
+          # Fails the job on warnings and errors (style/info findings are reported by
+          # editors but don't block CI)
+          shellcheck -S warning -e SC1090 -e SC1091 serverutils site/run.sh
           # Lint Scripts and CI scripts
-          find Scripts -type f -name '*.sh' -print0 | xargs -0 -r shellcheck -e SC1090 -e SC1091 || true
-          find ci -type f -name '*.sh' -print0 | xargs -0 -r shellcheck -e SC1090 -e SC1091 || true
+          find Scripts -type f -name '*.sh' -print0 | xargs -0 -r shellcheck -S warning -e SC1090 -e SC1091
+          find ci -type f -name '*.sh' -print0 | xargs -0 -r shellcheck -S warning -e SC1090 -e SC1091
 
