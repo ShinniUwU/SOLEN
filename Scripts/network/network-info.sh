@@ -110,7 +110,9 @@ D
   ports_count=0
   if [[ $ports_available -eq 1 ]]; then
     # skip header lines, print protocol, local address:port, process (if present)
-    awk 'NR>1 {print}' "$ports_tmp" | while IFS= read -r pline; do
+    # Read via process substitution, not a pipe: a piped while-loop runs in a
+    # subshell and its ports_count increments are lost (rollup said 0).
+    while IFS= read -r pline; do
       [[ -z "$pline" ]] && continue
       proto=$(awk '{print $1}' <<< "$pline")
       localaddr=$(awk '{print $5}' <<< "$pline")
@@ -122,11 +124,11 @@ D
       summary="port ${proto} ${localaddr}"
       details=$(
         cat << D
-"details":{"port":{"proto":"$proto","local":"$localaddr","process":"$(solen_json_escape "${proc:-}")"}}
+"details":{"port":{"proto":"$(solen_json_escape "$proto")","local":"$(solen_json_escape "$localaddr")","process":"$(solen_json_escape "${proc:-}")"}}
 D
       )
       solen_json_record_full ok "$summary" "$details"
-    done
+    done < <(awk 'NR>1 {print}' "$ports_tmp")
   fi
 
   # Rollup

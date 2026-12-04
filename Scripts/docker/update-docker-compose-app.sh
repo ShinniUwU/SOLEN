@@ -23,7 +23,8 @@ usage() {
 Usage: $0 [--dry-run] [--json] [--yes] <path_to_compose_dir>
 
 Pull latest images and restart a Docker Compose app in the given directory.
-Requires: docker, docker-compose
+Requires: docker with the compose plugin ("docker compose"), or legacy docker-compose.
+Compose file: compose.yaml, compose.yml, docker-compose.yaml or docker-compose.yml.
 EOF
 }
 
@@ -59,14 +60,19 @@ fi
 TARGET_DIR="$1"
 
 # Dependencies and env checks
-if ! command -v docker-compose > /dev/null 2>&1; then
-  solen_err "docker-compose not found"
-  [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "docker-compose not found" "" "\"code\":2"
-  exit 2
-fi
 if ! command -v docker > /dev/null 2>&1; then
   solen_err "docker not found"
   [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "docker not found" "" "\"code\":2"
+  exit 2
+fi
+# Prefer the Compose v2 plugin; docker-compose v1 is end-of-life
+if docker compose version > /dev/null 2>&1; then
+  COMPOSE=(docker compose)
+elif command -v docker-compose > /dev/null 2>&1; then
+  COMPOSE=(docker-compose)
+else
+  solen_err "docker compose not found (install the docker-compose-plugin package)"
+  [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "docker compose not found" "" "\"code\":2"
   exit 2
 fi
 if [[ ! -d "$TARGET_DIR" ]]; then
@@ -74,16 +80,23 @@ if [[ ! -d "$TARGET_DIR" ]]; then
   [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "target directory not found" "" "\"code\":1"
   exit 1
 fi
+# Absolute path: the commands below cd into the directory, so a relative
+# -f path would point at the wrong place afterwards
+TARGET_DIR="$(cd "$TARGET_DIR" && pwd)"
 
-COMPOSE_FILE="${TARGET_DIR}/docker-compose.yml"
-if [[ ! -f "$COMPOSE_FILE" ]]; then
-  COMPOSE_FILE="${TARGET_DIR}/docker-compose.yaml"
-  if [[ ! -f "$COMPOSE_FILE" ]]; then
-    solen_err "compose file not found in: $TARGET_DIR"
-    [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "compose file not found" "" "\"code\":1"
-    exit 1
+COMPOSE_FILE=""
+for cand in compose.yaml compose.yml docker-compose.yaml docker-compose.yml; do
+  if [[ -f "${TARGET_DIR}/${cand}" ]]; then
+    COMPOSE_FILE="${TARGET_DIR}/${cand}"
+    break
   fi
+done
+if [[ -z "$COMPOSE_FILE" ]]; then
+  solen_err "compose file not found in: $TARGET_DIR"
+  [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "compose file not found" "" "\"code\":1"
+  exit 1
 fi
+compose_q="${COMPOSE[*]}"
 
 # Policy: service restart requires allow for 'docker'
 if ! solen_policy_allows_service_restart "docker"; then
@@ -93,7 +106,7 @@ if ! solen_policy_allows_service_restart "docker"; then
     local_msg="policy denies restarting docker services"
     solen_warn "$local_msg"
     if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
-      solen_json_record error "$local_msg" "docker-compose pull\ndocker-compose up -d" "\"code\":4"
+      solen_json_record error "$local_msg" "${compose_q} pull"$'\n'"${compose_q} up -d" "\"code\":4"
     fi
     exit 4
   fi
@@ -103,8 +116,8 @@ fi
 actions=$(
   cat << ACTIONS
 cd "$TARGET_DIR"
-docker-compose -f "$COMPOSE_FILE" pull
-docker-compose -f "$COMPOSE_FILE" up -d
+${compose_q} -f "$COMPOSE_FILE" pull
+${compose_q} -f "$COMPOSE_FILE" up -d
 ACTIONS
 )
 
@@ -127,22 +140,10 @@ if [[ $SOLEN_FLAG_DRYRUN -eq 1 ]]; then
   exit 0
 fi
 
-# Confirmation
-if [[ $SOLEN_FLAG_YES -ne 1 ]]; then
-  read -r -p "Proceed to update stack in '${TARGET_DIR}'? [y/N]: " confirm
-  if [[ ! "$confirm" =~ ^[Yy]$ ]]; then
-    solen_info "aborted by user"
-    if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
-      solen_json_record warn "aborted by user" "" "\"code\":1"
-    fi
-    exit 1
-  fi
-fi
-
 solen_info "pulling latest images"
 set +e
 (
-  cd "$TARGET_DIR" && docker-compose -f "$COMPOSE_FILE" pull
+  cd "$TARGET_DIR" && "${COMPOSE[@]}" -f "$COMPOSE_FILE" pull
 )
 rc_pull=$?
 set -e
@@ -156,7 +157,7 @@ fi
 solen_info "restarting stack"
 set +e
 (
-  cd "$TARGET_DIR" && docker-compose -f "$COMPOSE_FILE" up -d
+  cd "$TARGET_DIR" && "${COMPOSE[@]}" -f "$COMPOSE_FILE" up -d
 )
 rc_up=$?
 set -e
@@ -171,6 +172,4 @@ solen_ok "compose app updated"
 if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
   solen_json_record ok "compose app updated at $TARGET_DIR" "$actions" "\"changed\":2"
 fi
-exit 0
-
 exit 0

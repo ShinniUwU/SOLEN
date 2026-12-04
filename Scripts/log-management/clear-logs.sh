@@ -119,7 +119,7 @@ if [ ${#TRUNCATE_LOGS[@]} -gt 0 ]; then
       if ! solen_policy_allows_prune_path "$log_file"; then
         if [[ ${SOLEN_FLAG_DRYRUN:-0} -eq 1 || ${SOLEN_FLAG_YES:-0} -eq 0 ]]; then
           solen_warn "policy would deny truncating (dry-run): $log_file"
-          actions_list+="truncate -s 0 $log_file\n"
+          actions_list+="truncate -s 0 $log_file"$'\n'
           continue
         else
           solen_warn "policy denies truncating: $log_file"

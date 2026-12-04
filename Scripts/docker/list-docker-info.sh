@@ -72,8 +72,12 @@ images_tmp=$(mktemp)
 trap 'rm -f "$containers_tmp" "$images_tmp"' EXIT
 
 # columns: name id image status ports runningfor compose_project
-docker ps -a --format '{{.Names}}\t{{.ID}}\t{{.Image}}\t{{.Status}}\t{{.Ports}}\t{{.RunningFor}}\t{{.Label "com.docker.compose.project"}}' > "$containers_tmp" || true
-docker images --format '{{.Repository}}\t{{.Tag}}\t{{.ID}}\t{{.Size}}' > "$images_tmp" || true
+# Fields are separated by \x1f (unit separator), not tabs: tab is IFS
+# whitespace for `read`, so an empty column (e.g. no published ports) would
+# collapse and shift every following field.
+SEP=$'\x1f'
+docker ps -a --format "{{.Names}}${SEP}{{.ID}}${SEP}{{.Image}}${SEP}{{.Status}}${SEP}{{.Ports}}${SEP}{{.RunningFor}}${SEP}{{.Label \"com.docker.compose.project\"}}" > "$containers_tmp" || true
+docker images --format "{{.Repository}}${SEP}{{.Tag}}${SEP}{{.ID}}${SEP}{{.Size}}" > "$images_tmp" || true
 
 # Build NDJSON output or human output
 
@@ -86,7 +90,7 @@ images_dangling=0
 
 if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
   # Emit per-container records
-  while IFS=$'\t' read -r name id image status ports runningfor compose; do
+  while IFS="$SEP" read -r name id image status ports runningfor compose; do
     [[ -z "$name" ]] && continue
     containers_total=$((containers_total + 1))
     state="unknown"
@@ -116,7 +120,7 @@ D
   done < "$containers_tmp"
 
   # Emit per-image records
-  while IFS=$'\t' read -r repo tag id size_h; do
+  while IFS="$SEP" read -r repo tag id size_h; do
     [[ -z "$id" ]] && continue
     images_total=$((images_total + 1))
     id_short="${id#sha256:}"
@@ -125,10 +129,10 @@ D
     [[ "$repo" == "<none>" || "$tag" == "<none>" ]] && dangling=true && images_dangling=$((images_dangling + 1))
     # convert size to bytes
     size_bytes=0
-    if [[ "$size_h" =~ ^([0-9.]+)([KMG]B)$ ]]; then
+    if [[ "$size_h" =~ ^([0-9.]+)([kKMG]B)$ ]]; then
       num=${BASH_REMATCH[1]}
       unit=${BASH_REMATCH[2]}
-      case "$unit" in KB) mul=1024 ;; MB) mul=$((1024 * 1024)) ;; GB) mul=$((1024 * 1024 * 1024)) ;; *) mul=1 ;; esac
+      case "$unit" in kB | KB) mul=1024 ;; MB) mul=$((1024 * 1024)) ;; GB) mul=$((1024 * 1024 * 1024)) ;; *) mul=1 ;; esac
       size_bytes=$(awk -v n="$num" -v m="$mul" 'BEGIN{ printf "%.0f", n*m }')
     fi
     summary="image ${repo}:${tag}"
@@ -147,11 +151,11 @@ D
   exit 0
 else
   solen_head "Running Containers"
-  printf "%s\n" "NAMES\tIMAGE\tSTATUS\tPORTS"
-  awk -F '\t' '{printf "%s\t%s\t%s\t%s\n", $1,$3,$4,$5}' "$containers_tmp" || true
+  printf 'NAMES\tIMAGE\tSTATUS\tPORTS\n'
+  awk -F "$SEP" '{printf "%s\t%s\t%s\t%s\n", $1,$3,$4,$5}' "$containers_tmp" || true
   solen_head "Docker Images"
-  printf "%s\n" "REPO\tTAG\tID\tSIZE"
-  awk -F '\t' '{printf "%s\t%s\t%s\t%s\n", $1,$2,$3,$4}' "$images_tmp" || true
+  printf 'REPO\tTAG\tID\tSIZE\n'
+  awk -F "$SEP" '{printf "%s\t%s\t%s\t%s\n", $1,$2,$3,$4}' "$images_tmp" || true
   solen_ok "docker information retrieval finished"
 fi
 

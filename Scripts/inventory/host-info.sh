@@ -75,7 +75,11 @@ mem_used_m=$((mem_total_m - mem_avail_m))
 # Disks
 disk_root_pct=$(df -P -BG / 2> /dev/null | awk 'NR==2{gsub("%","",$5); print $5+0}')
 mounts_count=$(awk 'BEGIN{c=0} /^\/dev\//{c++} END{print c}' /proc/mounts 2> /dev/null || echo 0)
-disks_count=$(lsblk -dn -o TYPE 2> /dev/null | awk '$1=="disk"{c++} END{print c+0}')
+# lsblk is missing in minimal containers; pipefail would turn that into exit 127
+disks_count=0
+if command -v lsblk > /dev/null 2>&1; then
+  disks_count=$(lsblk -dn -o TYPE 2> /dev/null | awk '$1=="disk"{c++} END{print c+0}' || echo 0)
+fi
 
 # Network
 default_iface=""

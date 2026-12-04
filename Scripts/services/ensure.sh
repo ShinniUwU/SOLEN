@@ -70,16 +70,17 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# Usage errors first, so a missing --unit is reported the same everywhere
+[[ -n "$UNIT" ]] || {
+  usage
+  exit 1
+}
+
 if ! command -v systemctl > /dev/null 2>&1; then
   msg="non-systemd host (degraded)"
   [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record warn "$msg" "" "" || solen_warn "$msg"
   exit 3
 fi
-
-[[ -n "$UNIT" ]] || {
-  usage
-  exit 1
-}
 
 # Validate unit name (alphanumeric, dash, underscore, dot, @ only)
 if ! [[ "$UNIT" =~ ^[a-zA-Z0-9_@.-]+$ ]]; then

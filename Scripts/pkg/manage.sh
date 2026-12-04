@@ -180,10 +180,11 @@ fi
 
 case "$CMD" in
   check)
-    [[ "$mgr" == "apt" ]] && pkg_check_apt || pkg_check_dnf
+    # if/else, not `a && b || c`: a failing apt step must not fall through to dnf
+    if [[ "$mgr" == "apt" ]]; then pkg_check_apt; else pkg_check_dnf; fi
     ;;
   update | upgrade | autoremove)
-    [[ "$mgr" == "apt" ]] && pkg_run_apt "$CMD" || pkg_run_dnf "$CMD"
+    if [[ "$mgr" == "apt" ]]; then pkg_run_apt "$CMD"; else pkg_run_dnf "$CMD"; fi
     ;;
   "")
     usage
