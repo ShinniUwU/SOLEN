@@ -51,7 +51,18 @@ fi
 
 update_available=0
 if [[ -n "$latest_ver" && -n "$installed_ver" ]]; then
-  if [[ "$installed_ver" != "$latest_ver" ]]; then update_available=1; fi
+  if [[ "$installed_ver" != "$latest_ver" ]]; then
+    update_available=1
+    # Same version, different build: only an update if the cached build date
+    # (+YYYY-MM-DD.gSHA) is later than the installed one
+    if [[ "${installed_ver%%+*}" == "${latest_ver%%+*}" &&
+      "$installed_ver" =~ \+([0-9]{4}-[0-9]{2}-[0-9]{2}) ]]; then
+      inst_date="${BASH_REMATCH[1]}"
+      if [[ "$latest_ver" =~ \+([0-9]{4}-[0-9]{2}-[0-9]{2}) ]] && ! [[ "${BASH_REMATCH[1]}" > "$inst_date" ]]; then
+        update_available=0
+      fi
+    fi
+  fi
 fi
 
 host="$(hostname 2> /dev/null || uname -n)"

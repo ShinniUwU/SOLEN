@@ -353,7 +353,16 @@ print_human() {
         elif [ -z "$inst_pre" ] && [ -n "$latest_pre" ]; then
           cmp=1
         elif [ "$inst" != "$latest" ]; then
-          cmp=-1
+          # Same version, different build: only newer if its build date
+          # (+YYYY-MM-DD.gSHA) is later; never offer an older build
+          local inst_date latest_date
+          inst_date=$(printf '%s' "$inst" | sed -n 's/^[^+]*+\([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\).*/\1/p')
+          latest_date=$(printf '%s' "$latest" | sed -n 's/^[^+]*+\([0-9]\{4\}-[0-9]\{2\}-[0-9]\{2\}\).*/\1/p')
+          if [ -n "$inst_date" ] && [ -n "$latest_date" ] && ! [[ "$latest_date" > "$inst_date" ]]; then
+            cmp=1
+          else
+            cmp=-1
+          fi
         else cmp=0; fi
       fi
       if [ "$cmp" -lt 0 ]; then
