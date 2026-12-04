@@ -1,7 +1,10 @@
 # **SOLEN (ServerUtils) 🛠️**
 
 <p align="center">
-  <img src="./solen_logo.png" alt="SOLEN Logo" width="420" />
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./solen_logo_white.png" />
+    <img src="./solen_logo_dark.png" alt="SOLEN Logo" width="420" />
+  </picture>
 </p>
 
 SOLEN is a modular sysadmin toolkit — a curated collection of shell utilities designed to automate and standardize maintenance across **Debian-based systems** (Proxmox LXCs, VPSs, or bare metal).
