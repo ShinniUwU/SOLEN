@@ -213,15 +213,18 @@ script_key_for() {
   dir="$(dirname "$rel")"
   local base
   base="$(basename "$rel" ".sh")"
-  echo "${dir}/${base}"
+  # Top-level scripts (Scripts/doctor.sh) are keyed by name alone
+  if [[ "$dir" == "." ]]; then echo "$base"; else echo "${dir}/${base}"; fi
 }
 
 print_list_text() {
   local last_cat=""
   while IFS= read -r f; do
     local rel="${f#${SCRIPTS_DIR}/}"
-    local cat="$(dirname "$rel")"
-    local name_noext="$(basename "$rel" ".sh")"
+    local cat
+    cat="$(dirname "$rel")"
+    local name_noext
+    name_noext="$(basename "$rel" ".sh")"
     if [[ "$cat" != "$last_cat" ]]; then
       [[ -n "$last_cat" ]] && echo
       echoheader "$cat"
@@ -242,15 +245,18 @@ print_list_json() {
   echo "["
   while IFS= read -r f; do
     local rel="${f#${SCRIPTS_DIR}/}"
-    local cat="$(dirname "$rel")"
-    local name_noext="$(basename "$rel" ".sh")"
-    local name_with_ext="$(basename "$rel")"
+    local cat
+    cat="$(dirname "$rel")"
+    local name_noext
+    name_noext="$(basename "$rel" ".sh")"
+    local name_with_ext
+    name_with_ext="$(basename "$rel")"
     local path_json
     # Escape JSON for path
     path_json=$(printf '%s' "$f" | sed 's/\\/\\\\/g; s/"/\\"/g')
     if [[ $first -eq 0 ]]; then echo ","; fi
     printf '{"category":"%s","name":"%s","filename":"%s","key":"%s","path":"%s",%s}' \
-      "$cat" "$name_noext" "$name_with_ext" "$cat/$name_noext" "$path_json" "$(meta_to_json_fields "$f")"
+      "$cat" "$name_noext" "$name_with_ext" "$(script_key_for "$f")" "$path_json" "$(meta_to_json_fields "$f")"
     first=0
   done < <(find_all_scripts)
   echo
@@ -272,7 +278,8 @@ cmd_overview() {
   declare -A counts
   while IFS= read -r f; do
     local rel="${f#${SCRIPTS_DIR}/}"
-    local cat="$(dirname "$rel")"
+    local cat
+    cat="$(dirname "$rel")"
     counts["$cat"]=$((${counts["$cat"]:-0} + 1))
   done < <(find_all_scripts)
   for c in "${!counts[@]}"; do
@@ -341,14 +348,18 @@ menu_run_script() {
   fi
   # choose_interactively returns the sole match directly without prompting
   # when there's only one, so this is safe for both single and multi matches.
-  chosen="$(printf '%s\n' "$candidates" | choose_interactively)" || {
-    echowarn "Selection canceled"
-    return
-  }
+  chosen="$(printf '%s\n' "$candidates" | choose_interactively)" || return
   printf "Extra args (after --), or blank: "
   local extra
   read -r extra
-  if [[ -n "$extra" ]]; then cmd_run "$chosen" -- $extra || true; else cmd_run "$chosen" || true; fi
+  if [[ -n "$extra" ]]; then
+    # Script-wide IFS is $'\n\t', so split the typed args on spaces explicitly
+    local extra_args=()
+    IFS=' ' read -r -a extra_args <<< "$extra"
+    cmd_run "$chosen" -- "${extra_args[@]}" || true
+  else
+    cmd_run "$chosen" || true
+  fi
 }
 
 menu_update() {
@@ -418,19 +429,28 @@ resolve_script_by_key_or_name() {
     return 0
   fi
 
+  # Exact key wins, then exact name, then substring: "update/apply" or
+  # "firewall-apply" shouldn't prompt just because another key contains it.
+  local exact_key=() exact_name=()
   while IFS= read -r f; do
     local key
     key="$(script_key_for "$f")"
     local name_only
     name_only="$(basename "$f" ".sh")"
-    if [[ "$key" == "$query" ]] || [[ "$name_only" == "$query" ]] || [[ "$key" == *"$query"* ]] || [[ "$name_only" == *"$query"* ]]; then
+    if [[ "$key" == "$query" ]]; then
+      exact_key+=("$f")
+    elif [[ "$name_only" == "$query" ]]; then
+      exact_name+=("$f")
+    elif [[ "$key" == *"$query"* ]] || [[ "$name_only" == *"$query"* ]]; then
       matches+=("$f")
     fi
   done < <(find_all_scripts)
 
-  if [[ ${#matches[@]} -eq 1 ]]; then
-    printf '%s\n' "${matches[0]}"
-  else
+  if [[ ${#exact_key[@]} -gt 0 ]]; then
+    printf '%s\n' "${exact_key[@]}"
+  elif [[ ${#exact_name[@]} -gt 0 ]]; then
+    printf '%s\n' "${exact_name[@]}"
+  elif [[ ${#matches[@]} -gt 0 ]]; then
     printf '%s\n' "${matches[@]}"
   fi
 }
@@ -448,19 +468,27 @@ choose_interactively() {
     printf '%s\n' "${items[0]}"
     return 0
   fi
-  echoinfo "Multiple matches found:"
-  local i=1
-  for it in "${items[@]}"; do
-    local key
-    key="$(script_key_for "$it")"
-    printf "  [%d] %s (%s)\n" "$i" "$key" "$it"
-    i=$((i + 1))
-  done
-  printf "Select [1-%d] (blank cancels): " "$count"
-  local sel
-  read -r sel
+  # Called inside $(...) with the candidates on stdin, so the menu goes to
+  # stderr and the answer is read from the terminal, not from the pipe.
+  {
+    echoinfo "Multiple matches found:"
+    local i=1
+    for it in "${items[@]}"; do
+      local key
+      key="$(script_key_for "$it")"
+      printf "  [%d] %s (%s)\n" "$i" "$key" "$it"
+      i=$((i + 1))
+    done
+  } >&2
+  if ! { : < /dev/tty; } 2> /dev/null; then
+    echoerr "Ambiguous name and no terminal to ask on; use the full category/name key"
+    return 2
+  fi
+  printf "Select [1-%d] (blank cancels): " "$count" >&2
+  local sel=""
+  read -r sel < /dev/tty || true
   if [[ -z "$sel" ]]; then
-    echowarn "Selection canceled"
+    echowarn "Selection canceled" >&2
     return 2
   fi
   if ! [[ "$sel" =~ ^[0-9]+$ ]] || ((sel < 1 || sel > count)); then
@@ -588,11 +616,13 @@ cmd_search() {
     echo "["
     for f in "${results[@]}"; do
       local rel="${f#${SCRIPTS_DIR}/}"
-      local cat="$(dirname "$rel")"
-      local name_noext="$(basename "$rel" ".sh")"
+      local cat
+      cat="$(dirname "$rel")"
+      local name_noext
+      name_noext="$(basename "$rel" ".sh")"
       if [[ $first -eq 0 ]]; then echo ","; fi
       printf '{"category":"%s","name":"%s","key":"%s","path":"%s"}' \
-        "$cat" "$name_noext" "$cat/$name_noext" "$f"
+        "$cat" "$name_noext" "$(script_key_for "$f")" "$f"
       first=0
     done
     echo
@@ -606,21 +636,11 @@ cmd_search() {
   fi
 }
 
-expand_tilde() {
-  local p="$1"
-  if [[ "$p" == ~* ]]; then
-    eval echo "$p"
-  else
-    echo "$p"
-  fi
-}
-
 cmd_install_runner() {
   local scope="user" # user|global
   local force=0
   # default to installing both names for friendliness
   local names=(serverutils solen)
-  local explicit=0
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --global)
@@ -636,7 +656,6 @@ cmd_install_runner() {
         shift
         ;;
       --name)
-        explicit=1
         names=("$2")
         shift 2
         ;;
@@ -666,21 +685,28 @@ cmd_install_runner() {
   local installed=()
   for bin in "${names[@]}"; do
     local target="$bindir/$bin"
-    if [[ -e "$target" && $force -eq 0 ]]; then
-      echowarn "Exists (skip): $target (use --force to overwrite)"
+    # -L too: a dangling symlink (old install location) fails -e, and then
+    # ln -s would die with "File exists"
+    if [[ -e "$target" || -L "$target" ]] && [[ $force -eq 0 ]]; then
+      if [[ -L "$target" && ! -e "$target" ]]; then
+        echowarn "Broken symlink (skip): $target -> $(readlink "$target") (use --force to replace)"
+      else
+        echowarn "Exists (skip): $target (use --force to overwrite)"
+      fi
       continue
     fi
-    [[ -e "$target" ]] && rm -f "$target"
     if [[ "$scope" == "global" && $EUID -ne 0 ]]; then
       echoinfo "Elevating to install globally at $target"
-      sudo ln -s "${ROOT_DIR}/serverutils" "$target"
+      sudo ln -sfn "${ROOT_DIR}/serverutils" "$target"
     else
-      ln -s "${ROOT_DIR}/serverutils" "$target"
+      ln -sfn "${ROOT_DIR}/serverutils" "$target"
     fi
     installed+=("$target")
   done
   if [[ ${#installed[@]} -gt 0 ]]; then
-    echook "Installed runner command(s): ${names[*]} -> $bindir"
+    local joined
+    printf -v joined '%s ' "${installed[@]}"
+    echook "Installed runner command(s): ${joined% }"
     echoinfo "This is the SOLEN runner. Try: '${names[0]} list --long'"
   else
     echowarn "Nothing installed"
@@ -736,15 +762,15 @@ cmd_install_scripts() {
     cat="${key%/*}"
     name="${key##*/}"
     local link="$bindir/${prefix}${cat//\//-}-${name}"
-    if [[ -e "$link" ]] && [[ $force -eq 0 ]]; then
+    [[ "$key" == */* ]] || link="$bindir/${prefix}${key}"
+    if [[ -e "$link" || -L "$link" ]] && [[ $force -eq 0 ]]; then
       echowarn "Exists (skip): $link"
       continue
     fi
-    [[ -e "$link" ]] && rm -f "$link"
     if [[ "$scope" == "global" && $EUID -ne 0 ]]; then
-      sudo ln -s "$f" "$link"
+      sudo ln -sfn "$f" "$link"
     else
-      ln -s "$f" "$link"
+      ln -sfn "$f" "$link"
     fi
     count=$((count + 1))
   done < <(find_all_scripts)
@@ -790,7 +816,11 @@ cmd_uninstall_scripts() {
     while IFS= read -r f; do
       local name
       name="$(basename "$f")"
-      if [[ "$name" == ${prefix}* ]]; then
+      local tgt
+      tgt="$(readlink "$f" 2> /dev/null || true)"
+      # Only remove links created by install-scripts (pointing at a SOLEN
+      # Scripts/<category>/<name>.sh), not unrelated su-* links
+      if [[ "$name" == "${prefix}"* && "$tgt" == */Scripts/*.sh ]]; then
         if [[ "$scope" == "global" && $EUID -ne 0 ]]; then
           sudo rm -f "$f" || true
         else
@@ -833,10 +863,11 @@ cmd_install_units() {
     dest="${HOME}/.config/systemd/user"
   fi
   mkdir -p "$dest"
-  local installed=0
+  local n_installed=0
   for f in "$ROOT_DIR"/systemd/*.{service,timer}; do
     [[ -f "$f" ]] || continue
-    local base="$(basename "$f")"
+    local base
+    base="$(basename "$f")"
     local target="$dest/$base"
     if [[ -e "$target" && $force -ne 1 ]]; then
       echowarn "Exists (skip): $target"
@@ -855,9 +886,9 @@ cmd_install_units() {
     else
       cp -f "$f" "$target"
     fi
-    installed=$((installed + 1))
+    n_installed=$((n_installed + 1))
   done
-  echook "Installed ${installed} unit files to $dest"
+  echook "Installed ${n_installed} unit files to $dest"
   if [[ "$scope" == "user" ]]; then
     echo "  Next: systemctl --user daemon-reload"
   else
@@ -979,6 +1010,7 @@ cmd_setup_motd() {
   echo
   # Suggest target based on current shell
   cur_shell="${SHELL##*/}"
+  # shellcheck disable=SC2088 # literal ~ is for display only
   case "$cur_shell" in
     zsh) suggest="~/.zshrc" ;;
     fish) suggest="~/.config/fish/config.fish" ;;
@@ -1060,9 +1092,11 @@ main() {
       resolved="$(printf '%s\n' "$resolved" | head -n1)"
       if [[ $json -eq 1 ]]; then
         local rel="${resolved#${SCRIPTS_DIR}/}"
-        local cat="$(dirname "$rel")"
-        local name_noext="$(basename "$rel" ".sh")"
-        printf '{"category":"%s","name":"%s","key":"%s","path":"%s",%s}\n' "$cat" "$name_noext" "$cat/$name_noext" "$resolved" "$(meta_to_json_fields "$resolved")"
+        local cat
+        cat="$(dirname "$rel")"
+        local name_noext
+        name_noext="$(basename "$rel" ".sh")"
+        printf '{"category":"%s","name":"%s","key":"%s","path":"%s",%s}\n' "$cat" "$name_noext" "$(script_key_for "$resolved")" "$resolved" "$(meta_to_json_fields "$resolved")"
       else
         echo "$(script_key_for "$resolved")"
         read_meta "$resolved"
@@ -1106,13 +1140,13 @@ main() {
         local key
         key="$(script_key_for "$f")"
         if [[ -n "$subset_re" ]] && ! echo "$key" | grep -Eq "$subset_re"; then continue; fi
-        # env for validation
-        local env_prefix="SOLEN_JSON=1 SOLEN_NOOP=1"
-        if [[ $no_policy -eq 1 ]]; then env_prefix+=" SOLEN_POLICY=/dev/null"; fi
+        # env for validation (array, not eval: paths may contain spaces)
+        local env_vars=(SOLEN_JSON=1 SOLEN_NOOP=1)
+        if [[ $no_policy -eq 1 ]]; then env_vars+=(SOLEN_POLICY=/dev/null); fi
         # try both flags and env
         set +e
         [[ -x "$f" ]] || chmod +x "$f" 2> /dev/null || true
-        out=$(eval "$env_prefix" "$f" --json --dry-run 2> /dev/null)
+        out=$(env "${env_vars[@]}" "$f" --json --dry-run 2> /dev/null)
         rc=$?
         set -e
         local status="ok" reason=""
@@ -1137,7 +1171,7 @@ main() {
           esac
         else
           # basic NDJSON checks
-          local lines total nonempty
+          local total nonempty
           total=0
           nonempty=0
           local missing_keys=0
@@ -1212,16 +1246,21 @@ main() {
     setup-motd) cmd_setup_motd "$@" ;;
     setup-motd-system) cmd_setup_motd_system "$@" ;;
     update)
-      local sub="${1:-check}"
-      shift || true
+      # The action may appear anywhere: "update --channel rc --apply --yes"
+      local sub="check" a
+      local rest=()
+      for a in "$@"; do
+        case "$a" in
+          apply | --apply) sub="apply" ;;
+          rollback | --rollback) sub="rollback" ;;
+          check | --check) sub="check" ;;
+          *) rest+=("$a") ;;
+        esac
+      done
       case "$sub" in
-        apply | --apply) cmd_run update/apply -- "$@" ;;
-        rollback | --rollback) cmd_run update/apply -- --rollback "$@" ;;
-        check | --check | "") cmd_run update/check -- "$@" ;;
-        *)
-          echoerr "Unknown update action: $sub"
-          exit 2
-          ;;
+        apply) cmd_run update/apply -- "${rest[@]}" ;;
+        rollback) cmd_run update/apply -- --rollback "${rest[@]}" ;;
+        check) cmd_run update/check -- "${rest[@]}" ;;
       esac
       ;;
     status)
