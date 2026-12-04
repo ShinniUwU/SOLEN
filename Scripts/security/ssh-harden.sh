@@ -15,6 +15,7 @@ set -euo pipefail
 
 THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "${THIS_DIR}/../lib/solen.sh"
+. "${THIS_DIR}/../lib/edit.sh"
 solen_init_flags
 
 usage() {
@@ -120,7 +121,7 @@ fi
 
 # Rollback: restore latest backup and exit
 if [[ $do_rollback -eq 1 ]]; then
-  latest="$(ls -1t /etc/ssh/sshd_config.*.bak 2> /dev/null | head -n1 || true)"
+  latest="$(ls -1t "${SOLEN_SSHD_CONFIG:-/etc/ssh/sshd_config}".*.bak 2> /dev/null | head -n1 || true)"
   if [[ -z "$latest" ]]; then
     solen_err "no backup files found to rollback"
     [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "no backup for rollback" "" "\"code\":2"
@@ -128,7 +129,7 @@ if [[ $do_rollback -eq 1 ]]; then
   fi
   actions=$(
     cat << A
-sudo install -m 0644 "$latest" "/etc/ssh/sshd_config"
+sudo install -m 0644 "$latest" "${SOLEN_SSHD_CONFIG:-/etc/ssh/sshd_config}"
 if systemctl status ssh >/dev/null 2>&1; then sudo systemctl reload ssh || sudo systemctl restart ssh; else sudo systemctl reload sshd || sudo systemctl restart sshd; fi
 A
   )
@@ -159,7 +160,7 @@ A
   exit 0
 fi
 
-conf="/etc/ssh/sshd_config"
+conf="${SOLEN_SSHD_CONFIG:-/etc/ssh/sshd_config}"
 [[ -r "$conf" ]] || {
   solen_err "not readable: $conf"
   [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "missing sshd_config" "" "\"code\":2"
@@ -169,9 +170,11 @@ conf="/etc/ssh/sshd_config"
 ts="$(date -u +%Y%m%d-%H%M%S)"
 tmp="$(mktemp -t solen.sshd_config.XXXXXX)"
 trap 'rm -f "$tmp"' EXIT INT TERM
-backup="/etc/ssh/sshd_config.${ts}.bak"
+backup="${conf}.${ts}.bak"
+block_begin="# >>> SOLEN ssh-harden (managed, do not edit) >>>"
+block_end="# <<< SOLEN ssh-harden (managed) <<<"
 
-# Prepare desired directives
+# Prepare desired directives (only keywords listed here get touched)
 declare -a set_lines
 [[ -n "$port" ]] && set_lines+=("Port ${port}")
 set_lines+=("PermitRootLogin ${permit_root}")
@@ -215,35 +218,58 @@ if [[ $SOLEN_FLAG_DRYRUN -eq 0 && $SOLEN_FLAG_YES -eq 1 && $skip_preflight -eq 0
     else
       solen_err "$msg"
     fi
-    rm -f "$tmp" || true
     exit 12
   fi
 fi
 
-# Build actions script (for dry-run display)
+# Build actions script (for dry-run display), in execution order
 actions=$(
   cat << A
+sudo /usr/sbin/sshd -t -f "$tmp"
 sudo cp "$conf" "$backup"
 sudo install -m 0644 "$tmp" "$conf"
-test -x /usr/sbin/sshd && sudo /usr/sbin/sshd -t -f "$tmp"
-if systemctl status ssh >/dev/null 2>&1; then sudo systemctl reload ssh || sudo systemctl restart ssh; else sudo systemctl reload sshd || sudo systemctl restart sshd; fi
 A
 )
+if [[ $do_restart -eq 1 ]]; then
+  actions+=$'\n'"sudo systemctl reload ssh || sudo systemctl reload sshd"
+fi
 
-# Construct new config (comment out existing directives, append desired)
-awk -v port="$port" 'BEGIN{OFS=FS} {print $0}' "$conf" > "$tmp"
-for d in "PermitRootLogin" "PasswordAuthentication" "PubkeyAuthentication" "KbdInteractiveAuthentication" "ChallengeResponseAuthentication" "AllowGroups" "Port"; do
-  sed -i -E "s/^\s*${d}\b.*/# &/" "$tmp"
-done
+# Construct new config.
+# sshd uses the FIRST value it reads, and Include'd drop-ins (Debian/Ubuntu:
+# sshd_config.d/*.conf, e.g. cloud-init's "PasswordAuthentication yes") are
+# read where the Include appears, near the top. Anything after a Match line
+# is conditional. So the managed block goes at the very top of the file,
+# ahead of every Include and Match, which makes it win.
+cp "$conf" "$tmp"
+solen_remove_marker_block "$tmp" "$block_begin" "$block_end"
+# Legacy (pre-marker) SOLEN header line; its old directives get commented below
+sed -i '/^# --- Managed by SOLEN security\/ssh-harden ---$/d' "$tmp"
+# Leading blank lines left from a previous managed block
+sed -i '/./,$!d' "$tmp"
+# Comment out conflicting global occurrences of the keywords we set (Port is
+# cumulative in sshd, so stale Port lines must go too). Lines inside Match
+# blocks are per-user/host overrides and are left alone.
+keys_re=""
+for ln in "${set_lines[@]}"; do keys_re+="${keys_re:+|}${ln%% *}"; done
+awk -v re="^[[:space:]]*(${keys_re})([[:space:]=]|$)" '
+  BEGIN { IGNORECASE = 1 }
+  tolower($1) == "match" { in_match = 1 }
+  !in_match && tolower($0) ~ tolower(re) { print "# " $0; next }
+  { print }
+' "$tmp" > "${tmp}.new"
+mv "${tmp}.new" "$tmp"
 {
+  echo "$block_begin"
+  printf '%s\n' "${set_lines[@]}"
+  echo "$block_end"
   echo ""
-  echo "# --- Managed by SOLEN security/ssh-harden ---"
-  for ln in "${set_lines[@]}"; do
-    echo "$ln"
-  done
-} >> "$tmp"
+  cat "$tmp"
+} > "${tmp}.new"
+mv "${tmp}.new" "$tmp"
 
-# Validate prospective config (skip in dry-run to avoid sudo prompts)
+# Validate prospective config (skip in dry-run to avoid sudo prompts), then
+# confirm sshd will actually use our values (drop-ins and Match blocks can
+# still override what we wrote).
 if [[ $SOLEN_FLAG_DRYRUN -eq 0 && $SOLEN_FLAG_YES -eq 1 ]]; then
   if command -v sshd > /dev/null 2>&1; then
     set +e
@@ -253,8 +279,23 @@ if [[ $SOLEN_FLAG_DRYRUN -eq 0 && $SOLEN_FLAG_YES -eq 1 ]]; then
     if [[ $rc -ne 0 ]]; then
       solen_err "validation failed (sshd -t)"
       [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "sshd -t validation failed" "" "\"code\":10"
-      rm -f "$tmp" || true
       exit 10
+    fi
+    effective="$(sudo sshd -T -f "$tmp" 2> /dev/null || true)"
+    if [[ -n "$effective" ]]; then
+      mismatch=""
+      eff_root="$(awk '$1=="permitrootlogin"{print $2; exit}' <<< "$effective")"
+      eff_pass="$(awk '$1=="passwordauthentication"{print $2; exit}' <<< "$effective")"
+      # sshd -T prints "without-password" for prohibit-password on some versions
+      [[ "$eff_root" == "without-password" ]] && eff_root="prohibit-password"
+      [[ -n "$eff_root" && "$eff_root" != "$permit_root" ]] && mismatch+=" PermitRootLogin=${eff_root}"
+      [[ -n "$eff_pass" && "$eff_pass" != "$password_auth" ]] && mismatch+=" PasswordAuthentication=${eff_pass}"
+      if [[ -n "$mismatch" ]]; then
+        msg="effective sshd config would still be:${mismatch} (overridden elsewhere); not applying"
+        solen_err "$msg"
+        [[ $SOLEN_FLAG_JSON -eq 1 ]] && solen_json_record error "$msg" "" "\"code\":11"
+        exit 11
+      fi
     fi
   fi
 fi
@@ -274,25 +315,29 @@ if [[ $SOLEN_FLAG_DRYRUN -eq 1 || $SOLEN_FLAG_YES -eq 0 ]]; then
     else
       solen_info "dry-run enforced (use --yes to apply)"
     fi
-    printf '%s' "$actions"
+    printf '%s\n' "$actions"
+    echo "--- managed block (placed at top of $conf) ---"
+    printf '%s\n' "${set_lines[@]}"
   fi
-  rm -f "$tmp" || true
   exit 0
 fi
 
 # Apply changes
 sudo cp "$conf" "$backup"
 sudo install -m 0644 "$tmp" "$conf"
-rm -f "$tmp" || true
+
+if [[ -n "$port" ]] && systemctl is-enabled --quiet ssh.socket 2> /dev/null; then
+  solen_warn "ssh.socket is enabled: the listening port comes from the socket unit. Run 'sudo systemctl daemon-reload && sudo systemctl restart ssh.socket' (Ubuntu 22.10+ regenerates it from Port) before closing this session."
+fi
 
 # Reload/restart if requested and allowed
 did_restart=0
 if [[ $do_restart -eq 1 ]]; then
   svc="ssh"
-  if ! systemctl list-unit-files | grep -q '^ssh\.service'; then svc="sshd"; fi
+  systemctl cat ssh.service > /dev/null 2>&1 || svc="sshd"
   if solen_policy_allows_service_restart "$svc"; then
     set +e
-    if systemctl status "$svc" > /dev/null 2>&1; then
+    if systemctl is-active --quiet "$svc"; then
       sudo systemctl reload "$svc" || sudo systemctl restart "$svc"
     else
       sudo systemctl restart "$svc"
@@ -305,10 +350,14 @@ if [[ $do_restart -eq 1 ]]; then
   fi
 fi
 
-metrics="\"restarted\":$([[ $did_restart -eq 1 ]] && echo true || echo false)"
+metrics="\"restarted\":$([[ $did_restart -eq 1 ]] && echo true || echo false),\"backup\":\"$(solen_json_escape "$backup")\""
 if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
-  solen_json_record ok "$summary" "sudo edit sshd_config; test; ${do_restart:+restart}" "{${metrics}}"
+  solen_json_record ok "$summary" "$actions" "$metrics"
 else
-  solen_ok "$summary${do_restart:+ (reload attempted)}"
+  if [[ $did_restart -eq 1 ]]; then
+    solen_ok "$summary (sshd reloaded)"
+  else
+    solen_ok "$summary (not reloaded; run with --restart or reload sshd yourself)"
+  fi
 fi
 exit 0

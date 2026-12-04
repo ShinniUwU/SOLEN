@@ -13,25 +13,25 @@
 
 set -Eeuo pipefail
 
-conf="/etc/ssh/sshd_config"
+THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "${THIS_DIR}/../lib/solen.sh"
+
+conf="${SOLEN_SSHD_CONFIG:-/etc/ssh/sshd_config}"
 if [[ ! -r "$conf" ]]; then
-  printf '{"status":"error","summary":"sshd_config not readable","ts":"%s","host":"%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(hostname 2> /dev/null || uname -n)"
+  printf '{"status":"error","summary":"sshd_config not readable","ts":"%s","host":"%s"}\n' "$(solen_ts)" "$(solen_json_escape "$(solen_host)")"
   exit 2
 fi
 
-val() {
-  # \s and \b aren't reliably honored in awk's dynamic (string-sourced)
-  # regex, so use portable POSIX bracket expressions instead.
-  local key="$1"
-  awk -v k="^[[:space:]]*${key}[[:space:]]" 'BEGIN{v="unset"} /^[[:space:]]*#/ {next} $0~k{v=$2} END{print v}' "$conf"
-}
-
-permit_root=$(val PermitRootLogin)
-password_auth=$(val PasswordAuthentication)
-pubkey_auth=$(val PubkeyAuthentication)
-ciphers=$(awk 'BEGIN{v=""} /^[[:space:]]*#/ {next} /Ciphers/{for(i=2;i<=NF;i++){printf (i==2?"%s":" %s"),$i}}' "$conf")
-macs=$(awk 'BEGIN{v=""} /^[[:space:]]*#/ {next} /MACs/{for(i=2;i<=NF;i++){printf (i==2?"%s":" %s"),$i}}' "$conf")
-kex=$(awk 'BEGIN{v=""} /^[[:space:]]*#/ {next} /KexAlgorithms/{for(i=2;i<=NF;i++){printf (i==2?"%s":" %s"),$i}}' "$conf")
+# Effective values (first match wins, Includes honored; `sshd -T` when root)
+permit_root=$(solen_sshd_value PermitRootLogin "$conf")
+password_auth=$(solen_sshd_value PasswordAuthentication "$conf")
+pubkey_auth=$(solen_sshd_value PubkeyAuthentication "$conf")
+ciphers=$(solen_sshd_value Ciphers "$conf")
+macs=$(solen_sshd_value MACs "$conf")
+kex=$(solen_sshd_value KexAlgorithms "$conf")
+[[ "$ciphers" == unset ]] && ciphers=""
+[[ "$macs" == unset ]] && macs=""
+[[ "$kex" == unset ]] && kex=""
 
 weak=0
 summary_parts=()
@@ -56,6 +56,6 @@ summary="ssh audit: ${status}; ${summary_parts[*]:-ok}"
 
 printf '{"status":"%s","summary":"%s","ts":"%s","host":"%s","details":{"PermitRootLogin":"%s","PasswordAuthentication":"%s","PubkeyAuthentication":"%s","ciphers":"%s","macs":"%s","kex":"%s"},"metrics":{"issues":%d}}\n' \
   "$status" "$(printf '%s' "$summary" | sed 's/\\/\\\\/g; s/"/\\"/g')" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(hostname 2> /dev/null || uname -n)" \
-  "$permit_root" "$password_auth" "$pubkey_auth" "$(printf '%s' "$ciphers" | sed 's/\\/\\\\/g; s/"/\\"/g')" "$(printf '%s' "$macs" | sed 's/\\/\\\\/g; s/"/\\"/g')" "$(printf '%s' "$kex" | sed 's/\\/\\\\/g; s/"/\\"/g')" "$weak"
+  "$(solen_json_escape "$permit_root")" "$(solen_json_escape "$password_auth")" "$(solen_json_escape "$pubkey_auth")" "$(solen_json_escape "$ciphers")" "$(solen_json_escape "$macs")" "$(solen_json_escape "$kex")" "$weak"
 
 exit 0

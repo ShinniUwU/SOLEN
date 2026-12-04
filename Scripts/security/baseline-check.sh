@@ -59,9 +59,9 @@ sshd_password_auth="unknown"
 if command -v sshd > /dev/null 2>&1 || command -v systemctl > /dev/null 2>&1; then
   if [[ -r /etc/ssh/sshd_config ]]; then
     sshd_present=1
-    # last effective values (ignore comments), strip inline comments
-    sshd_root_login=$(awk 'BEGIN{v=""} /^[[:space:]]*#/ {next} /PermitRootLogin/{v=$2} END{if(v=="")print "unset";else print v}' /etc/ssh/sshd_config)
-    sshd_password_auth=$(awk 'BEGIN{v=""} /^[[:space:]]*#/ {next} /PasswordAuthentication/{v=$2} END{if(v=="")print "unset";else print v}' /etc/ssh/sshd_config)
+    # effective values: first match wins, Includes honored
+    sshd_root_login=$(solen_sshd_value PermitRootLogin)
+    sshd_password_auth=$(solen_sshd_value PasswordAuthentication)
   fi
 fi
 

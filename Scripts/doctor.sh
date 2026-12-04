@@ -13,6 +13,9 @@
 
 set -Eeuo pipefail
 
+THIS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "${THIS_DIR}/lib/solen.sh"
+
 ts() { date -u +"%Y-%m-%dT%H:%M:%SZ"; }
 host() { hostname 2> /dev/null || uname -n; }
 
@@ -54,8 +57,8 @@ fi
 permit_root="unknown"
 password_auth="unknown"
 if [ -r /etc/ssh/sshd_config ]; then
-  permit_root=$(awk 'BEGIN{v="unset"} /^[[:space:]]*#/ {next} /PermitRootLogin/{v=$2} END{print v}' /etc/ssh/sshd_config)
-  password_auth=$(awk 'BEGIN{v="unset"} /^[[:space:]]*#/ {next} /PasswordAuthentication/{v=$2} END{print v}' /etc/ssh/sshd_config)
+  permit_root=$(solen_sshd_value PermitRootLogin)
+  password_auth=$(solen_sshd_value PasswordAuthentication)
 fi
 
 issues=0

@@ -45,29 +45,42 @@ done
 kind="none"
 enabled=false
 details=""
+# Reading firewall state needs root; without it we can't tell, so say so
+# instead of reporting "disabled".
+SUDO=""
+if [[ $EUID -ne 0 ]] && sudo -n true 2> /dev/null; then SUDO="sudo -n"; fi
+readable=true
 if command -v ufw > /dev/null 2>&1; then
   kind="ufw"
-  out=$(ufw status verbose 2> /dev/null || true)
+  out=$($SUDO ufw status verbose 2> /dev/null) || readable=false
   grep -qi '^status: active' <<< "$out" && enabled=true || enabled=false
   details="$out"
 elif command -v nft > /dev/null 2>&1; then
   kind="nftables"
-  out=$(nft list ruleset 2> /dev/null || true)
-  grep -q 'table' <<< "$out" && enabled=true || enabled=false
+  out=$($SUDO nft list ruleset 2> /dev/null) || readable=false
+  # "enabled" = some base chain on the input hook that doesn't just accept
+  if grep -q 'hook input' <<< "$out" && grep -Eq 'policy drop|drop$|reject' <<< "$out"; then enabled=true; fi
   details="$out"
 elif command -v iptables > /dev/null 2>&1; then
   kind="iptables"
-  out=$(iptables -S 2> /dev/null || true)
-  grep -q '^-P' <<< "$out" && enabled=true || enabled=false
+  out=$($SUDO iptables -S 2> /dev/null) || readable=false
+  # Policy lines always exist; enabled = INPUT not wide open
+  if grep -Eq '^-P INPUT (DROP|REJECT)' <<< "$out" || grep -Eq '^-A INPUT .*-j (DROP|REJECT)' <<< "$out"; then enabled=true; fi
   details="$out"
 fi
 
+st="ok"
 summary="${kind} $($enabled && echo enabled || echo disabled)"
+if [[ "$kind" != none && "$readable" == false ]]; then
+  st="warn"
+  summary="${kind} state unknown (needs root)"
+fi
 if [[ $SOLEN_FLAG_JSON -eq 1 ]]; then
-  details_json=$(printf '%s' "$details" | sed 's/\\/\\\\/g; s/"/\\"/g; s/$/\\n/' | sed '$ s/\\n$//')
-  printf '{"status":"ok","summary":"%s","ts":"%s","host":"%s","details":{"kind":"%s","enabled":%s,"raw":"%s"}}\n' \
-    "$summary" "$(solen_ts)" "$(solen_host)" "$kind" "$enabled" "$details_json"
+  printf '{"status":"%s","summary":"%s","ts":"%s","host":"%s","details":{"kind":"%s","enabled":%s,"readable":%s,"raw":"%s"}}\n' \
+    "$st" "$(solen_json_escape "$summary")" "$(solen_ts)" "$(solen_json_escape "$(solen_host)")" "$kind" "$enabled" "$readable" "$(solen_json_escape "$details")"
 else
-  if $enabled; then solen_ok "$summary"; else solen_warn "$summary"; fi
+  if [[ "$st" == warn ]]; then
+    solen_warn "$summary"
+  elif $enabled; then solen_ok "$summary"; else solen_warn "$summary"; fi
 fi
 exit 0
